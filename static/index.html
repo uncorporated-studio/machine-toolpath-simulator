@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Machine Toolpath Simulator</title>
+<title>Drawing Machine Toolpath Simulator</title>
 <style>
 :root{color-scheme:light;--paper:#ebebea;--ink:#1b1c1c;--muted:#626360;--rule:#d5d5d2;--sim:#17675f;--risk:#c63942;--machine:#00C3D0}
 *{box-sizing:border-box}
@@ -71,7 +71,7 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
 </head>
 <body>
 <main>
-  <h1>Machine Toolpath Simulator</h1>
+  <h1>Drawing Machine Toolpath Simulator</h1>
   <p class="subtitle">Generate toolpaths and stream live XY motion commands to a Duet-controlled robotic machine.</p>
   <div class="grid">
     <section class="stack left" aria-label="Input and connection">
@@ -100,17 +100,17 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
     </section>
     <section class="stack center" aria-label="Trajectory and diagnostics">
       <div class="panel">
-        <h2>Live Trajectory</h2>
+        <h2>Live Path Visualization</h2>
         <svg id="preview" viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg">
           <g id="grid"></g>
+          <path id="flagged" fill="none" stroke-width="2"/>
           <polyline id="original" fill="none" stroke-width="1.2" stroke-dasharray="3 5"/>
           <polyline id="sim_line" fill="none" stroke-width="2"/>
-          <path id="flagged" fill="none" stroke-width="2"/>
-          <polyline id="mach_line" fill="none" stroke-width="2.5"/>
           <circle id="sim_dot" r="5" visibility="hidden"/>
+          <polyline id="mach_line" fill="none" stroke-width="2.5"/>
           <circle id="machine_dot" r="5" visibility="hidden"/>
         </svg>
-        <div class="legend"><span>Original / Simulator</span><span class="risk">Over Limit</span><span class="machine">Machine (Reported)</span></div>
+        <div class="legend"><span class="risk">Over Limit</span><span>Original / Simulator</span><span class="machine">Machine (Reported)</span></div>
         <div class="metrics">
           <div class="metric"><b id="clock">0.0 s</b><span>Simulation time</span></div>
           <div class="metric"><b id="lag">—</b><span>Estimated lag</span></div>
@@ -137,7 +137,7 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
       <div class="panel">
         <h2>Simulation Settings</h2>
         <div id="timeline_settings" hidden>
-          <label for="factor">JSON Playback Speed · ×</label><input id="factor" type="number" min="0.001" max="1" step="any" value="1">
+          <label for="factor">Playback Speed · ×</label><input id="factor" type="number" min="0.001" max="1" step="any" value="1">
           <output id="timing" class="small" aria-live="polite"></output>
         </div>
         <label for="sample_hz">Sample Rate · Hz</label><input id="sample_hz" type="number" value="15" min="1" max="40" step="1">
