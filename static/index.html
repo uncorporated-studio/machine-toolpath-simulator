@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Machine Toolpath Simulator</title>
+<style>
+:root{color-scheme:light;--paper:#ebebea;--ink:#1b1c1c;--muted:#626360;--rule:#d5d5d2;--sim:#17675f;--risk:#c63942;--machine:#00C3D0}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.45 "Helvetica Neue",Arial,sans-serif}
+main{padding:clamp(16px,2vw,32px);max-width:1920px;margin:auto}
+h1,h2,h3,p,pre{margin:0}
+h1{font-weight:500;font-size:clamp(27px,3vw,43px);letter-spacing:-.045em;line-height:1.1}
+.subtitle{margin:6px 0 18px;color:var(--muted)}
+footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-top:20px;padding-top:10px;border-top:1px solid var(--rule);font-size:12px;color:var(--muted)}
+h2{font-size:18px;font-weight:550;letter-spacing:-.025em;margin-bottom:16px}
+h3{font-size:14px;font-weight:600;margin:20px 0 8px}
+.grid{display:grid;grid-template-columns:minmax(208px,1fr) minmax(0,3fr) minmax(215px,1fr);gap:16px;align-items:start}
+.stack{display:grid;gap:16px;min-width:0}
+.panel{min-width:0;background:#fffffff2;padding:clamp(14px,1.45vw,24px)}
+.twocol,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}
+.row,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+label,.small,.metric span,.legend,.unit{font-size:12px;color:var(--muted)}
+label{display:block;margin:12px 0 4px}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;min-width:0;border:1px solid var(--rule);background:#fff;padding:7px 8px;border-radius:3px}
+input[type=number]{font-variant-numeric:tabular-nums}
+input:disabled{color:#888;background:#f5f5f3}
+input[type=file]{padding:7px;font-size:12px}
+input::file-selector-button{font:inherit;border:0;border-right:1px solid var(--rule);background:transparent;cursor:pointer;margin-right:8px;padding:3px 8px 3px 0}
+button{background:#fff;border:1px solid #989994;border-radius:3px;font-weight:550;cursor:pointer;padding:8px 10px}
+button:hover{background:#efefed}
+button.primary{color:white;background:var(--ink);border-color:var(--ink)}
+button.primary:hover{background:#41423f}
+button:disabled,[aria-disabled=true]{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--sim);outline-offset:2px}
+.full{display:block;width:100%;margin-top:16px}
+.actions{display:grid;grid-template-columns:1fr 1.35fr;gap:8px;margin-top:12px}
+a{color:inherit;text-decoration:underline;text-underline-offset:3px;font-size:12px}
+.unit{font-weight:400}
+#preview{display:block;width:100%;background:#fafaf8;border:1px solid var(--rule)}
+#grid line{stroke:#dededa}
+#original{stroke:var(--sim);opacity:.55}
+#sim_line{stroke:var(--sim)}
+#sim_dot{fill:var(--sim)}
+#flagged{stroke:var(--risk)}
+#mach_line{stroke:var(--machine)}
+#machine_dot{fill:var(--machine)}
+.legend{margin:10px 0 16px}
+.legend span::before{content:"";display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:5px;background:var(--sim)}
+.legend .risk::before{background:var(--risk)}
+.legend .machine::before{background:var(--machine)}
+.metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.metric{border-top:1px solid var(--rule);padding:7px 0}
+.metric b{display:block;font-size:clamp(15px,1.35vw,22px);font-weight:500;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#timing{display:block}
+#timing:not(:empty),#batch_status,.download{margin-top:10px}
+#connection{display:block;margin-top:8px}
+#message{white-space:pre-wrap;overflow-wrap:anywhere}
+#message.error{color:var(--risk)}
+.export-link{justify-self:start;margin:0 2px}
+.left,.right{gap:12px}
+.left>.panel,.right>.panel{padding:16px}
+.left h2,.right h2{margin-bottom:10px}
+.left h3{margin-top:14px}
+.left label,.right label{margin-top:8px}
+@media(max-width:1050px){.grid{grid-template-columns:minmax(205px,1fr) minmax(0,2.5fr);grid-template-areas:"left center" "right center";grid-template-rows:auto 1fr}.left{grid-area:left}.center{grid-area:center}.right{grid-area:right}}
+@media(max-width:680px){.grid{display:flex;flex-direction:column}.stack{width:100%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.right{order:1}.center{order:2}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Machine Toolpath Simulator</h1>
+  <p class="subtitle">Generate toolpaths and stream live XY motion commands to a Duet-controlled robotic machine.</p>
+  <div class="grid">
+    <section class="stack left" aria-label="Input and connection">
+      <div class="panel">
+        <h2>Load Input</h2>
+        <input type="file" id="file" aria-label="Choose SVG or JSON input" accept=".svg,.json,image/svg+xml,application/json">
+        <div class="twocol">
+          <div><label for="first_frame">First Frame</label><input id="first_frame" type="number" min="1" value="1"></div>
+          <div><label for="last_frame">Last Frame</label><input id="last_frame" type="number" min="2" placeholder="End of file"></div>
+        </div>
+        <h3>Work Area <span class="unit">mm</span></h3>
+        <div class="twocol">
+          <div><label for="x_min">X Minimum</label><input id="x_min" type="number" value="410"></div>
+          <div><label for="x_max">X Maximum</label><input id="x_max" type="number" value="810"></div>
+          <div><label for="y_min">Y Minimum</label><input id="y_min" type="number" value="-950"></div>
+          <div><label for="y_max">Y Maximum</label><input id="y_max" type="number" value="-550"></div>
+        </div>
+        <button id="load" class="primary full">Load / Rescale Path</button>
+      </div>
+      <div class="panel">
+        <h2>Connect To Machine</h2>
+        <label for="duet_url">Machine URL</label><input id="duet_url" value="http://sofia-plotter.local/" readonly>
+        <button id="connect" class="full">Connect</button>
+        <span id="connection" class="small">Disconnected</span>
+      </div>
+    </section>
+    <section class="stack center" aria-label="Trajectory and diagnostics">
+      <div class="panel">
+        <h2>Live Trajectory</h2>
+        <svg id="preview" viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg">
+          <g id="grid"></g>
+          <polyline id="original" fill="none" stroke-width="1.2" stroke-dasharray="3 5"/>
+          <polyline id="sim_line" fill="none" stroke-width="2"/>
+          <path id="flagged" fill="none" stroke-width="2"/>
+          <polyline id="mach_line" fill="none" stroke-width="2.5"/>
+          <circle id="sim_dot" r="5" visibility="hidden"/>
+          <circle id="machine_dot" r="5" visibility="hidden"/>
+        </svg>
+        <div class="legend"><span>Original / Simulator</span><span class="risk">Over Limit</span><span class="machine">Machine (Reported)</span></div>
+        <div class="metrics">
+          <div class="metric"><b id="clock">0.0 s</b><span>Simulation time</span></div>
+          <div class="metric"><b id="lag">—</b><span>Estimated lag</span></div>
+          <div class="metric"><b id="pending">0</b><span>Unsent samples</span></div>
+          <div class="metric"><b id="sent">0</b><span>G-code moves submitted</span></div>
+        </div>
+        <h3>Diagnostics</h3>
+        <div class="metrics">
+          <div class="metric"><b id="override">—</b><span>Speed override</span></div>
+          <div class="metric"><b id="send_time">—</b><span>HTTP send · last/max</span></div>
+          <div class="metric"><b id="send_interval">—</b><span>Send interval</span></div>
+          <div class="metric"><b id="poll_time">—</b><span>Status HTTP · last/max</span></div>
+        </div>
+        <p class="small" id="batch_status">Batching OFF · HTTP requests: 0</p>
+        <div class="row download"><a id="download_log" download aria-disabled="true">Download Latest Run CSV</a><span id="status_age" class="small"></span></div>
+        <h3>State</h3>
+        <div id="status" class="small">Simulation idle</div>
+        <pre id="positions">Simulator XYZ: —\nMachine XYZ: —</pre>
+        <pre id="gcode">Latest G-code: —</pre>
+      </div>
+      <div class="panel"><h2>Console</h2><div id="message">Choose an SVG or camera timeline JSON from the inputs folder.</div></div>
+    </section>
+    <section class="stack right" aria-label="Playback controls">
+      <div class="panel">
+        <h2>Simulation Settings</h2>
+        <div id="timeline_settings" hidden>
+          <label for="factor">JSON Playback Speed · ×</label><input id="factor" type="number" min="0.001" max="1" step="any" value="1">
+          <output id="timing" class="small" aria-live="polite"></output>
+        </div>
+        <label for="sample_hz">Sample Rate · Hz</label><input id="sample_hz" type="number" value="15" min="1" max="40" step="1">
+        <label for="sim_speed">Simulator Path Speed · mm/s</label><input id="sim_speed" type="number" value="20" min="1" max="100" step="1">
+        <label for="feed_mm_min">G-Code Feed · mm/min</label><input id="feed_mm_min" type="number" value="1800" min="60" max="5400" step="100">
+      </div>
+      <div class="panel">
+        <h2 id="mode_title">Simulation Mode</h2>
+        <select id="mode" aria-labelledby="mode_title"><option value="simulation">Simulation Only</option><option value="live">Live Machine · XY Only</option></select>
+        <div class="actions"><button id="play" class="primary">Play</button><button id="stop">Stop Sending</button></div>
+      </div>
+      <a id="export" class="export-link" aria-disabled="true">Export G-Code</a>
+    </section>
+  </div>
+  <footer><span>Version 1.4</span><span>developed by uncorporated studio</span></footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const ns = 'http://www.w3.org/2000/svg';
+let projectedPath = [], path = [], machineTrail = [], lastMachine = null, pollBusy = false, currentState = null;
+function message(text, isError=false) { $('message').textContent = text; $('message').className = isError?'error':''; }
+async function api(route, payload=null) {
+  const options = payload === null ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)};
+  const response = await fetch('/api/'+route, options);
+  const data = await response.json();
+  if(!response.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+const number = id => Number($(id).value);
+const boxValues = () => ({x_min:number('x_min'),x_max:number('x_max'),y_min:number('y_min'),y_max:number('y_max')});
+const makePoint = (x,y) => [Number(x),Number(y)];
+
+// Only geometry and group transforms are imported; SVG scripts and external assets
+// are never inserted into the app. SVGGeometryElement handles Bezier curves.
+function geometryFromSvg(xml) {
+  const svgStep=3;
+  const documentSvg = new DOMParser().parseFromString(xml,'image/svg+xml');
+  if(documentSvg.querySelector('parsererror')) throw new Error('Malformed SVG');
+  const source = documentSvg.documentElement;
+  if(source.localName!=='svg') throw new Error('Select an SVG file');
+  const hidden = document.createElementNS(ns,'svg');
+  hidden.setAttribute('width','900');hidden.setAttribute('height','500');
+  hidden.style.cssText='position:absolute;left:-99999px;top:-99999px;width:900px;height:500px;visibility:hidden;pointer-events:none';
+  if(source.getAttribute('viewBox')) hidden.setAttribute('viewBox',source.getAttribute('viewBox'));
+  else hidden.setAttribute('viewBox','0 0 900 500');
+  const geometries = [];
+  const allowed = new Set(['path','polyline','polygon','line','rect','circle','ellipse']);
+  const groups = new Set(['svg','g']);
+  const attrs = ['d','points','x','y','x1','y1','x2','y2','width','height','rx','ry','cx','cy','r','transform'];
+  function walk(node, destination) {
+    for(const child of node.children) {
+      const tag = child.localName;
+      if(tag==='defs'||tag==='clipPath'||tag==='mask'||tag==='symbol') continue;
+      if(groups.has(tag)) {
+        const group=document.createElementNS(ns,'g');
+        if(child.hasAttribute('transform')) group.setAttribute('transform',child.getAttribute('transform'));
+        destination.appendChild(group);walk(child,group);
+      } else if(allowed.has(tag)) {
+        const copy=document.createElementNS(ns,tag);
+        for(const attr of attrs) if(child.hasAttribute(attr))copy.setAttribute(attr,child.getAttribute(attr));
+        destination.appendChild(copy);geometries.push(copy);
+      }
+    }
+  }
+  walk(source,hidden);document.body.appendChild(hidden);
+  try {
+    if(!geometries.length) throw new Error('No drawable path/line/polyline geometry found in SVG');
+    const parts=[];
+    for(const g of geometries) {
+      if(g.localName==='path' && (g.getAttribute('d') || '').match(/[mM](?=\s*[-+0-9.])/g)?.length > 1)
+        throw new Error('A path element has multiple separate subpaths. Join them into one continuous path first.');
+      let length;
+      try{length=g.getTotalLength()}catch{continue}
+      if(!Number.isFinite(length)||length<=0)continue;
+      const mat = g.getCTM();
+      if(!mat) throw new Error('Could not calculate SVG transform');
+      const count = Math.max(1, Math.ceil(length/svgStep));
+      if(count>50000) throw new Error('SVG has too much detail. Simplify the SVG.');
+      const samples=[];
+      for(let i=0;i<=count;i++) {
+        const p=g.getPointAtLength(i*length/count).matrixTransform(mat);
+        if(Number.isFinite(p.x)&&Number.isFinite(p.y))samples.push(makePoint(p.x,p.y));
+      }
+      if(samples.length>1) parts.push(samples);
+    }
+    if(!parts.length) throw new Error('SVG contains no nonzero-length strokes');
+    // Separate elements are accepted only if they join within a small fraction of drawing size.
+    // Reverse the next segment if that makes its endpoint join the current end.
+    const result=[...parts[0]];
+    for(const segment of parts.slice(1)) {
+      const last=result[result.length-1];
+      const distance=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+      if(distance(last,segment[0])>distance(last,segment[segment.length-1]))segment.reverse();
+      if(distance(last,segment[0])>svgStep*1.5)
+        throw new Error('SVG contains disconnected strokes. For this first test please supply one continuous path.');
+      result.push(...segment.slice(1));
+    }
+    if(result.length>50000) throw new Error('SVG produces over 50,000 samples; simplify the SVG.');
+    return result;
+  } finally {hidden.remove()}
+}
+function fmtPos(p) {if(!p)return '—'; return `X ${p.x?.toFixed?.(2)??'—'} · Y ${p.y?.toFixed?.(2)??'—'} · Z ${p.z?.toFixed?.(2)??'—'}`;}
+function projection(p) {
+  const b=currentState?.box || boxValues();
+  const margin=28, w=844,h=444;
+  if(currentState?.timeline) {
+    const width=b.x_max-b.x_min, height=b.y_max-b.y_min;
+    const scale=Math.min(w/width,h/height);
+    return [margin+(w-width*scale)/2+(p[0]-b.x_min)*scale,
+            margin+(h-height*scale)/2+(b.y_max-p[1])*scale];
+  }
+  return [margin+(p[0]-b.x_min)/(b.x_max-b.x_min)*w,
+          margin+(b.y_max-p[1])/(b.y_max-b.y_min)*h];
+}
+function drawLine(el, coords) {$(el).setAttribute('points',coords.map(p=>projection(p).map(v=>v.toFixed(1)).join(',')).join(' '));}
+function updateView(state) {
+  const newInput=state.path_revision!==currentState?.path_revision;
+  currentState=state;
+  if(state.path) {
+    path=state.path;machineTrail=[];lastMachine=null;
+    projectedPath=path.map(p=>projection(p).map(v=>v.toFixed(1)).join(','));
+    $('original').setAttribute('points', projectedPath.join(' '));
+    drawLine('mach_line', []);
+  }
+  if(path.length && state.sim_position) {
+    let count = state.frame_index + 1;
+    if(!state.timeline) {
+      const distance = state.elapsed_s * state.sim_speed;
+      let length = 0;
+      count = 1;
+      while(count < path.length) {
+        length += Math.hypot(path[count][0]-path[count-1][0],path[count][1]-path[count-1][1]);
+        if(length > distance) break;
+        count++;
+      }
+    }
+    $('sim_line').setAttribute('points', projectedPath.slice(0,count).join(' ') + ' ' + projection(state.sim_position).join(','));
+    const [x,y]=projection(state.sim_position);
+    $('sim_dot').setAttribute('cx',x);$('sim_dot').setAttribute('cy',y);$('sim_dot').setAttribute('visibility','visible');
+  }
+  const machine=state.machine_position;
+  if(machine && Number.isFinite(machine.x)&&Number.isFinite(machine.y)) {
+    const p=[machine.x,machine.y], d=lastMachine?Math.hypot(p[0]-lastMachine[0],p[1]-lastMachine[1]):Infinity;
+    if(d>0.15){machineTrail.push(p);lastMachine=p;if(machineTrail.length>5000)machineTrail.shift()}
+    drawLine('mach_line',machineTrail);
+    const [x,y]=projection(p);$('machine_dot').setAttribute('cx',x);$('machine_dot').setAttribute('cy',y);$('machine_dot').setAttribute('visibility','visible');
+  }
+  $('clock').textContent=state.elapsed_s.toFixed(1)+' s';
+  $('lag').textContent=state.mode==='live'?state.estimated_lag_s.toFixed(2)+' s':'—';
+  $('pending').textContent=state.unsent_samples;
+  $('sent').textContent=state.commands_sent;
+  $('batch_status').textContent=`Batching ${state.batching?'ON':'OFF'} · HTTP requests: ${state.requests_sent??0} · Last batch: ${state.last_batch_size??0} moves`;
+  $('override').textContent=state.speed_override_percent==null?'—':state.speed_override_percent.toFixed(0)+'%';
+  $('send_time').textContent=state.last_send_ms==null?'—':state.last_send_ms.toFixed(0)+' / '+state.max_send_ms.toFixed(0)+' ms';
+  $('send_interval').textContent=state.last_send_interval_ms==null?'—':state.last_send_interval_ms.toFixed(0)+' ms';
+  $('poll_time').textContent=state.last_poll_ms==null?'—':state.last_poll_ms.toFixed(0)+' / '+state.max_poll_ms.toFixed(0)+' ms';
+  $('status_age').textContent=state.status_age_s==null?'':'Status age: '+state.status_age_s.toFixed(2)+' s';
+  setLink('download_log', state.log_available ? '/api/diagnostics.csv' : null);
+  $('status').textContent=`${state.playing?'PLAYING':(state.sim_complete?(state.mode==='live'?'STREAM SUBMITTED — DUET MAY STILL MOVE':'SIMULATION FINISHED'):'IDLE')} · ${state.mode.toUpperCase()} · Duet ${state.machine_status||'not connected'} · ahead ${state.submitted_ahead_s.toFixed(2)} s`;
+  const sim=state.sim_position;
+  $('positions').textContent=`Simulator XY: ${sim?sim.map(v=>v.toFixed(2)).join(', '):'—'} mm (Z constant / not sent)\nDuet machine XYZ: ${fmtPos(machine)}\nStart XY: ${state.start?state.start.join(', '):'—'} mm`;
+  $('gcode').textContent='Latest submitted G-code: '+(state.last_command || '—');
+  $('connection').textContent=state.connected?'Connected to '+state.duet_url:'Disconnected';
+  if(state.error && $('message').dataset.last!==state.error){message(state.error,true);$('message').dataset.last=state.error}
+  $('timeline_settings').hidden=!state.timeline;
+  $('factor').disabled=state.playing;
+  if(newInput) {
+    $('flagged').setAttribute('d','');
+    if(state.timeline) {
+      $('mode').value=state.playing ? state.mode : 'simulation';
+      if(state.playing) $('factor').value=state.playback_factor;
+      refreshTiming();
+    }
+  }
+  for(const id of ['sim_speed','sample_hz','feed_mm_min']) $(id).disabled=state.timeline;
+  setLink('export', !state.timeline && !state.playing && state.start ? '#export' : null);
+  $('play').disabled=state.playing;
+
+}
+function setLink(id, href) {
+  const link=$(id);
+  if(href) link.setAttribute('href',href);
+  else link.removeAttribute('href');
+  link.setAttribute('aria-disabled', String(!href));
+}
+async function loadFile(){
+  const file=$('file').files?.[0];
+  if(!file) throw new Error('Choose an SVG or camera timeline JSON');
+  const content=await file.text();
+  const timeline=/\.json$/i.test(file.name);
+  const box=boxValues();
+  const result=timeline
+    ? await api('timeline',{timeline:JSON.parse(content),box,first_frame:number('first_frame'),last_frame:$('last_frame').value ? number('last_frame') : null})
+    : await api('load',{points:geometryFromSvg(content),box});
+  message(file.name+' · '+result.points+(timeline?' frames':' points')+' · '+result.length_mm+' mm · start X'+result.start[0]+' Y'+result.start[1]);
+  await poll();
+}
+let previewRequest=0;
+async function refreshTiming() {
+  const serial=++previewRequest, revision=currentState?.path_revision;
+  try {
+    const r=await api('timeline-preview',{playback_factor:number('factor')});
+    if(serial!==previewRequest || revision!==currentState?.path_revision)return;
+    const runs=r.flagged.map(([start,end])=>'M'+projectedPath.slice(start,end+1).join(' L'));
+    $('flagged').setAttribute('d',runs.join(' '));
+    $('timing').textContent=`Plan ${r.duration_s.toFixed(2)} s\nPeak ${r.peak_speed.toFixed(2)} / ${r.speed_limit} mm/s\nAccel. ${r.peak_accel.toFixed(1)} / ${r.accel_limit} mm/s²`;
+  } catch(err) {
+    if(serial===previewRequest && revision===currentState?.path_revision) {
+      $('timing').textContent=err.message;
+      $('flagged').setAttribute('d','');
+    }
+  }
+}
+$('factor').oninput=refreshTiming;
+$('file').onchange=()=>{
+  const svg=/\.svg$/i.test($('file').files[0]?.name || '');
+  $('first_frame').disabled=svg;
+  $('last_frame').disabled=svg;
+};
+async function play(){
+  const mode=$('mode').value;
+  if(mode==='live'){
+    const start=currentState?.start;
+    if(!confirm(`LIVE XY MOTION: Is the tool safely lifted, the machine homed and idle, and the head already near path start X${start?.[0]??'?'} Y${start?.[1]??'?'}?\n\nStop sending cannot cancel queued firmware moves. Ensure hardware emergency stop is accessible.`))return;
+  }
+  const batching=(await api('config')).ui_batching_enabled;
+  await api('play',currentState?.timeline ? {mode,batching,path_revision:currentState.path_revision,playback_factor:number('factor')} : {mode,sample_hz:number('sample_hz'),sim_speed:number('sim_speed'),feed_mm_min:number('feed_mm_min'),batching});
+  machineTrail=[];lastMachine=null;
+  message(mode==='live'?`Streaming live XY commands (${batching?'BATCHED':'BASELINE'}). Monitor machine and keep your hardware emergency stop within reach.`:'Simulation playing. No hardware movements.');
+}
+async function exportGcode(){
+  const payload={sample_hz:number('sample_hz'),sim_speed:number('sim_speed'),feed_mm_min:number('feed_mm_min')};
+  const response=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  if(!response.ok){const data=await response.json();throw new Error(data.error || 'Export failed');}
+  const blob=await response.blob();
+  const uri=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=uri;
+  a.download=`offline_path_${payload.sample_hz}Hz_${payload.sim_speed}mms_F${payload.feed_mm_min}.gcode`;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(uri),1000);
+  message('G-code exported. Ensure the machine is homed, idle, correctly positioned at the printed path start and Z safely lifted BEFORE executing in DWC.');
+}
+async function poll(){
+  if(pollBusy)return;
+  pollBusy=true;
+  try{updateView(await api('state?revision='+(currentState?.path_revision ?? '')))}catch(err){message(err.message,true)}finally{pollBusy=false}
+}
+$('load').onclick=async()=>{try{await loadFile()}catch(err){message(err.message,true)}};
+$('export').onclick=async event=>{event.preventDefault();if(!$('export').hasAttribute('href'))return;try{await exportGcode()}catch(err){message(err.message,true)}};
+$('play').onclick=async()=>{try{await play()}catch(err){message(err.message,true)}};
+$('stop').onclick=async()=>{try{const r=await api('stop',{});message(r.warning,true)}catch(err){message(err.message,true)}};
+$('connect').onclick=async()=>{try{const result=await api('connect',{url:$('duet_url').value});message('Connected. Machine: '+result.status+' | position '+JSON.stringify(result.axes));await poll()}catch(err){message(err.message,true)}};
+(function makeGrid(){for(let i=0;i<=10;i++){let line=document.createElementNS(ns,'line');line.setAttribute('x1',28+84.4*i);line.setAttribute('y1',28);line.setAttribute('x2',28+84.4*i);line.setAttribute('y2',472);$('grid').appendChild(line)}for(let i=0;i<=8;i++){let line=document.createElementNS(ns,'line');line.setAttribute('x1',28);line.setAttribute('y1',28+55.5*i);line.setAttribute('x2',872);line.setAttribute('y2',28+55.5*i);$('grid').appendChild(line)}})();
+poll();setInterval(poll,150);
+</script>
+</body></html>

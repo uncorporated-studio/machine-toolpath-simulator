@@ -1,0 +1,118 @@
+"""Run with: python3 -m unittest discover -s tests -v"""
+import math
+import time
+import unittest
+
+from engine import Engine, CONFIG, interpolate, map_svg_points
+
+
+class TestPathMapping(unittest.TestCase):
+    def test_negative_y_bounds(self):
+        box = dict(CONFIG["default_drawing_box_mm"])
+        points, lengths = map_svg_points([[0, 0], [100, 0], [100, 100]], box, 0.1)
+        self.assertEqual(points[0], (410, -550))
+        self.assertEqual(points[-1], (810, -950))
+        self.assertAlmostEqual(lengths[-1], 800)
+
+    def test_reject_outside_margins(self):
+        with self.assertRaises(ValueError):
+            map_svg_points([[0, 0], [1, 1]], dict(x_min=0, x_max=800, y_min=-1000, y_max=0), 0.1)
+
+    def test_interpolation(self):
+        self.assertEqual(interpolate([(0, 0), (100, 0)], [0, 100], 25), [25, 0])
+
+    def test_f5400_allowed_in_simulation(self):
+        e = Engine()
+        e.set_path([[0, 0], [100, 0]], e.box)
+        e.start({"mode": "simulation", "sample_hz": 15, "sim_speed": 20, "feed_mm_min": 5400})
+        try:
+            self.assertEqual(e.feed, 5400)
+        finally:
+            e.stop()
+
+    def test_f5401_rejected(self):
+        e = Engine()
+        e.set_path([[0, 0], [100, 0]], e.box)
+        with self.assertRaisesRegex(ValueError, "5400"):
+            e.start({"mode": "simulation", "feed_mm_min": 5401})
+
+    def test_end_of_simulation(self):
+        e = Engine()
+        e.set_path([[0, 0], [100, 0]], e.box)
+        e.start({"mode": "simulation", "sample_hz": 20, "sim_speed": 100, "feed_mm_min": 1000})
+        time.sleep(0.10)
+        s = e.state()
+        self.assertTrue(s["playing"])
+        self.assertGreaterEqual(s["samples_generated"], 1)
+        self.assertEqual(s["commands_sent"], 0)
+        e.stop()
+
+
+class FakeDuet:
+    def __init__(self, pos):
+        self.pos = pos
+        self.commands = []
+        self.base = "http://fake-test-duet"
+
+    def model(self):
+        axes = []
+        for letter, span in CONFIG["hard_limits_mm"].items():
+            axes.append(dict(letter=letter, homed=True, min=span[0], max=span[1],
+                             machinePosition=self.pos[letter.lower()]))
+        return {"state": {"status": "idle"}, "move": {"axes": axes}}
+
+    def code(self, code, asynchronous=True):
+        self.commands.append(code)
+        if code.startswith("G53 G1"):
+            for piece in code.split():
+                if piece.startswith("X"):
+                    self.pos["x"] = float(piece[1:])
+                if piece.startswith("Y"):
+                    self.pos["y"] = float(piece[1:])
+        return ""
+
+
+class TestDuetSafety(unittest.TestCase):
+    def test_live_rejects_distant_start(self):
+        e = Engine()
+        e.set_path([[0, 0], [100, 100]], e.box)
+        e.duet = FakeDuet({"x": 0, "y": 0, "z": -15})
+        with self.assertRaisesRegex(ValueError, "Move manually to path start"):
+            e.start({"mode": "live"})
+
+    def test_previous_run_deadline_does_not_end_new_run(self):
+        e = Engine()
+        box = dict(x_min=410, x_max=430, y_min=-600, y_max=-580)
+        e.set_path([[0, 0], [10, 0]], box)
+        start = e.path[0]
+        d = FakeDuet({"x": start[0], "y": start[1], "z": -15})
+        e.duet = d
+        # Regression: a previous completed stream left a stale deadline.
+        e.finished_at = time.monotonic() - 120
+        e.start({"mode": "live", "sim_speed": 20, "sample_hz": 30, "feed_mm_min": 1800})
+        try:
+            time.sleep(0.3)
+            self.assertIsNone(e.finished_at)
+            self.assertTrue(e.state()["playing"])
+            self.assertGreater(e.state()["commands_sent"], 1)
+            self.assertEqual(e.state()["error"], "")
+        finally:
+            e.stop()
+
+    def test_live_only_xy(self):
+        e = Engine()
+        box = dict(x_min=410, x_max=430, y_min=-600, y_max=-580)
+        e.set_path([[0, 0], [10, 0]], box)
+        start = e.path[0]
+        d = FakeDuet({"x": start[0], "y": start[1], "z": -15})
+        e.duet = d
+        e.start({"mode": "live", "sim_speed": 100, "sample_hz": 10, "feed_mm_min": 1200})
+        time.sleep(0.35)
+        e.stop()
+        self.assertIn("G21", d.commands)
+        self.assertIn("G90", d.commands)
+        self.assertTrue(any(s.startswith("G53 G1 X") for s in d.commands))
+        self.assertFalse(any(" Z" in s for s in d.commands))
+
+if __name__ == "__main__":
+    unittest.main()

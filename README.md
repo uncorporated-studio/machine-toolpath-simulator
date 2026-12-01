@@ -1,0 +1,194 @@
+## Controlled camera timeline playback
+
+Run `python3 app.py` and open `http://127.0.0.1:8765`. Choose an SVG or a camera timeline JSON from `inputs/`, click **Load / rescale path**, then **Play**.
+
+The included camera recording has 19,931 frames at nominally 30 fps over 664.333 seconds. Each row in `frames` follows the column order in `fields`. Playback reads `t` in seconds relative to the first frame and interpolates paper `x` and `y` between timestamps, including stationary intervals. Click **Load / rescale path** after editing the drawing box. The recorded X and Y ranges independently fill its width and height. Increasing paper Y moves toward decreasing machine Y. An axis with no movement stays centered. Resizing changes distances and speeds while preserving frame times.
+
+The original recording retains normalized coordinates (`nx`, `ny`), height (`h`), color index (`c`), mode, person ID and people count (`n`). Use the optional **First JSON frame** and **Last JSON frame** fields before loading to test an excerpt. Frame numbers start at 1 and include both ends. An excerpt uses the same mapped coordinates as the full recording. Start the machine at the displayed excerpt start for live tests.
+
+Set **JSON playback speed** from 0.001× to 1×. At 0.5× each interval and pause takes twice as long. The timing preview marks intervals exceeding the configured feed ceiling or estimated per-axis acceleration in red. It estimates acceleration from consecutive segment velocities and their midpoint times, including a start and finish at rest. Its default 200 mm/s² reference comes from B1. Verify the active acceleration in DWC, especially after restarting the controller. Corners, firmware planning and HTTP latency can affect physical timing.
+
+Simulate first. For a supervised XY air test, lift the tool, position at the displayed start, connect, select **LIVE machine**, and press **Play**. JSON live playback checks the same homing, XY limit and start-position conditions as SVG playback, requires 100% speed override, and checks the timing limits again on the server. Moves use per-segment feeds. Consecutive stationary frames become a timed hold after prior motion finishes. The sender supports batching and limits estimated submitted lead in scaled timeline seconds. Long intervals can be split to fit that allowance. Stop ends submission and any host-side hold. Already accepted moves may finish.
+
+The CSV includes playback factor and elapsed source time within the selected excerpt. HTTP command timings measure movement submissions. Position-based lag remains an estimate, particularly on overlapping paths. SVG sample rate and path speed apply to SVG playback. G-code export is available for SVG inputs.
+
+# Duet Live Path Simulator v1.4 — Offline G-code export benchmark
+
+## New: Export G-code
+
+1. Stop the previous version of the app (`Ctrl+C`). Open this folder in VS Code and run `python3 app.py`; open `http://127.0.0.1:8765`.
+2. Load exactly the same SVG and drawing-box settings as your live-streaming test.
+3. Set the **same** sample rate, Simulator Path Speed and G-code feedrate as the live run.
+4. Press **Export G-code**. The browser downloads `offline_path_*Hz_*mms_F*.gcode`; the button does **not** move the machine or need a Duet connection.
+5. Inspect the `.gcode` file. With the machine safely homed, head at the **exact same start XY**, safe Z clearance, selected tool, speed override set to the same value, and emergency stop available, upload and execute this file through Duet Web Control.
+6. Observe physical finish time and jitter. The offline test has **no live lag metric** because there is no live simulator clock; time it in DWC or manually. Compare against live CSV's reported completion time.
+
+**Safety:** No homing, travel-to-start, tool-selection, lift, Z adjustment, emergency stop or live position checking is inside the export. The first G1 references the path start, so executing while positioned elsewhere can cause an unintended XY movement. Never run it without confirming the starting position and clearance. Export uses `G53` machine coordinates on every movement and `G21` / `G90` beforehand.
+
+**Comparability:** Export uses the same 15 Hz etc sampling schedule and the **same formatting for G53 G1 moves** as both live streaming senders. It contains all scheduled samples and an endpoint, but intentionally excludes API delays and queue throttling. It does not reproduce aborted live streams or machine acceleration constraints. No smoothing or curve simplification has been added; the original SVG → path mapping remains unchanged.
+
+---
+
+# Duet Live Path Simulator v1.2.2 — High-feed test
+
+Raises the **app-only maximum G-code feed from F2400 to F5400** (90 mm/s at 100% Duet override). Keeps the validated 15 Hz default and sets `maximum_queued_ahead_seconds` to **1.2 s**, matching the user’s current successful experiments. No RepRapFirmware configuration changes. No automatic speed changes.
+
+**Safety:** Increasing feed does not prove the toolhead is mechanically safe at 90 mm/s. Keep the head safely raised and the path unobstructed, return Duet speed override to 100%, and test progressively. For example, F2400, F3600, then F5400 only after verifying smooth, vibration-free operation. `F5400` is a requested speed, not a guaranteed achieved speed; acceleration and axis limits still apply. Stop if you observe excessive shaking, grinding, or motor faults. Keep the hardware emergency stop ready.
+
+**Settings:** `Simulator path speed` remains independent of the Duet feed. The 1.2-second submitted-ahead motion allowance can leave commands already buffered after pressing Stop.
+
+---
+
+# Duet Live Path Simulator v1.2.1
+
+**Fix:** Reset previous run's 20-second monitoring deadline when Play is pressed. This prevents premature `monitor_timeout` on repeated runs. Includes a regression test. No motion settings or streaming logic changed.
+
+# Duet Live Path Simulator (Mac)
+
+A local first-version proof of concept for replaying a single continuous SVG path
+as timestamped XY coordinates and optionally streaming G-code to a Duet in
+Raspberry Pi **SBC + Duet Software Framework** mode.
+
+Python 3.9+ required. **No pip packages required.**
+
+## Run on Mac / VS Code
+
+1. Extract this folder. Open the folder in VS Code (`File > Open Folder`).
+2. In VS Code open `Terminal > New Terminal`.
+3. Run:
+
+   ```bash
+   python3 app.py
+   ```
+
+4. In Chrome open `http://127.0.0.1:8765`.
+5. Select `inputs/sample_path.svg`, click **Load / rescale path**, then **Play**.
+   The cyan path should advance at 20 mm/s (15 samples/s).
+6. After simulation works, enter the *same Pi/DSF URL you use for Duet Web Control*
+   and the Duet password (if configured). Press **Connect** to read status only.
+7. For a supervised physical **XY air test only**:
+   - Confirm there is clear space, all machine axes are homed, and the drawing
+     box stays clear of mechanical obstacles.
+   - In Duet Web Control **raise the tool to a verified safe Z** and manually
+     move it to the start coordinates printed by the app. The simulator will
+     refuse to play live if the actual XY position is > 5 mm from the start.
+   - Ensure the Duet is idle and no job is executing.
+   - Select `LIVE machine — XY only, Z unchanged` and click **Play**.
+   - Keep a physical emergency stop close at hand. The red button in the app
+     stops **sending** but **does not stop queued firmware moves**.
+
+## Your supplied config.g
+
+- `M208 X0:1222.4` => X between **0 and 1222.4 mm**.
+- `M208 Y-1500:0` => Y between **-1500 and 0 mm**.
+- `M208 Z-104.5:0` => Z between **-104.5 and 0 mm**.
+- `M203 X10000 Y10000 ...` => firmware axis max speed **10000 mm/min**.
+- `M201 X100 Y100 ...` => acceleration **100 mm/s²** on X and Y.
+- `M205 X2 Y2` => jerk settings, which affect cornering.
+- `M501` loads persisted settings, so real machine limits should be verified
+  in Duet Web Control; this software separately verifies live axis limits.
+
+Default test drawing box in `machine_config.json`: X 410..810,
+Y -950..-550 (400 × 400 mm). Edit the UI if this is not an unobstructed
+physical region. It is NOT inferred from full axis travel alone.
+
+## What happens internally
+
+1. **SVG sampler** (browser): uses native SVG geometry APIs to sample Bézier
+   curves/lines/polylines (including transforms). Only a continuous path is
+   currently accepted. Converts to XY point arrays.
+2. **Mapper + simulator** (Python): fits the path into the drawing box while
+   preserving aspect ratio; advances on an independent wall clock, creating
+   timestamped XY points at the configured sample rate.
+3. **Sender** (Python): on LIVE mode, submits `G53 G1 X... Y... F...` via
+   DSF `POST /machine/code?async=true`. `G53` uses machine coordinates.
+   Z is read for display but **no Z movement is generated** in this version.
+4. **Feedback**: reads `GET /machine/model` ~5 times/s; uses machinePosition
+   projected to path to estimate progress and simulated-vs-machine lag.
+
+Backlog safety in this test:
+- Limits approximate submitted-ahead motion to 1.2s based on reported
+  position; this is an *estimate*, not guaranteed RRF queue occupancy.
+- If estimated latency exceeds 5s, it stops submitting further commands.
+- It doesn't silently drop chunks or teleport to a later path coordinate.
+- It doesn't flush moves already accepted by Duet.
+
+## Important limitations
+
+- No real camera API yet; SVG replaces that source.
+- No Z streaming or automatic Z lift/landing: **XY air test only**.
+- Not an emergency stop / safety-rated controller. The mainboard may continue
+  already queued moves when you click Stop or lose Ethernet connectivity.
+- The machine-position stream is open-loop stepper/firmware feedback, not an
+  independent physical encoder measurement.
+- Strongly self-crossing paths can confuse progress/lag estimates.
+- The prototype is HTTP/REST and fine for early tests; if higher-frequency
+  command streaming is needed, move the sender onto Pi using DSF CodeStream.
+- The sample SVG is one path. Multi-path SVGs are supported only when every
+  consecutive path connects to the previous path endpoint.
+- Use local access only; this service has no login. The Python server binds to
+  `127.0.0.1` by default.
+
+## Reference documentation
+
+- DSF REST API: https://duet3d.github.io/DuetSoftwareFramework/articles/rest-api.html
+- RRF Object Model: https://github.com/Duet3D/RepRapFirmware/wiki/Object-Model-Documentation
+- RRF G-code reference: https://docs.duet3d.com/User_manual/Reference/Gcodes
+
+## Authentication note (v1.1)
+
+An inactive DSF HTTP session may expire while the simulator is being inspected.
+The client now reconnects once on either HTTP 401 or 403 and retries the request.
+If authentication still fails, verify the Pi URL and Duet password.
+The machine must also be `idle`, homed, and near the path start before live playback.
+
+## Version 1.2 — diagnostics on straight-line playback
+
+**New:** `inputs/straight_line.svg`, automatic timestamped CSV telemetry, live HTTP request
+response durations, send intervals and Duet speed override in the UI.
+The application still sends the same G-code via the same endpoint; it does **not**
+change `M201`, `M205`, `M584`, feedrate, or the 1.2 s lead limit.
+It now prevents a new test from starting while an old worker is still stopping.
+
+1. Restart the Mac Python process, connect to Duet, load `inputs/straight_line.svg`.
+   This line maps to X410..810, Y-750 with the default drawing box.
+2. In Duet Web Control confirm 100% speed override and a safely lifted tool.
+   Home/position using your existing verified procedure; machine idle and at
+   the line's displayed start.
+3. Run **30 Hz, 20 mm/s, F1800** in LIVE mode. Do **not** change other settings.
+4. Click **Download latest run CSV** after the run stops/ends; the same file is
+   saved on the Mac in `diagnostics/run_*.csv`.
+5. When the Duet has finished all previously accepted moves and is idle,
+   return to the start and repeat at **5 Hz** (unchanged speed/feed/override).
+6. Compare CSVs, especially:
+
+   - `command,event_ms`: duration of individual HTTP POST requests in ms.
+   - `command,interval_ms`: time between successive *completed* POSTs.
+   - `status,event_ms`: duration of model HTTP GET requests.
+   - `status,interval_ms`: actual time between completed model polls.
+   - `status,machine_lag_s`: **estimated** lag from firmware-reported position,
+     not an independent physical or queue-level measurement.
+   - `status,submitted_ahead_s`: how far submitted movement is ahead of the
+     firmware-reported position, in equivalent simulator seconds.
+   - `status,speed_factor`: 1.0 = 100%, 1.5 = 150%.
+   - `error`: final snapshot on automatic stop, before the pending queue clears.
+
+**Interpretation:** Long HTTP POST intervals with long POST durations suggest
+network/DSF command latency; short HTTP times but growing unsent backlog point
+to sender throttling or queue logic. Fast commands with slow firmware progress
+point toward planner/motion limits. These are clues, not conclusive diagnoses.
+
+The CSV does not contain authentication credentials. There is no need to share
+machine IPs or passwords. This is still an XY-only air test with hardware E-stop
+accessible. No real motion has been tested by the developer of this code.
+
+## v1.3 — experimental batching A/B comparison
+
+In **Simulation settings**, use **Batch G-code (experimental)**:
+- **OFF** (default): unchanged original v1.2.2 single-command HTTP sender.
+- **ON**: collect up to `batch_max_moves` (default **3**) consecutive G1 lines, wait no longer than `batch_max_wait_ms` (default **150 ms**) for a partial batch, and POST newline-separated codes to the same DSF `/machine/code?async=true` endpoint.
+
+Configuration is in `machine_config.json`. `maximum_queued_ahead_seconds` stays **1.2 seconds**. Batch mode does not change the sample rate, feedrate, SVG path, machine limits, or physical machine configuration. The UI displays **G-code moves** separately from **HTTP requests**. CSVs record `batching_enabled`, `http_requests`, `last_batch_size` and the `batch` event with one HTTP timing per batch. Compare identical settings using separate OFF/ON CSVs. Request count decreases only when the queue fills quickly enough to group moves; at slow rates the batch timeout may send single moves.
+
+**Safety:** Streaming uses XY only and leaves Z unchanged. Test first in simulation, then with the tool lifted and a clear workspace. Do not rely on Stop sending to cancel already-scheduled movement. A successful asynchronous HTTP response confirms scheduling, not physical completion. A timeout may mean a batch was already accepted; the sender stops rather than resending it. Ensure all movements from a previous trial have physically finished before pressing Play again. This version has not been validated on your physical Duet.
+

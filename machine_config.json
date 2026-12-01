@@ -1,0 +1,17 @@
+{
+  "source": "User-supplied config.g; verify actual live limits in Duet Web Control because M501 can load saved overrides",
+  "hard_limits_mm": {"X": [0.0, 1222.4], "Y": [-1500.0, 0.0], "Z": [-104.5, 0.0]},
+  "default_drawing_box_mm": {"x_min": 410.0, "x_max": 810.0, "y_min": -950.0, "y_max": -550.0},
+  "default_sim_speed_mm_s": 20.0,
+  "default_command_feed_mm_min": 1800.0,
+  "maximum_test_feed_mm_min": 5400.0,
+  "timeline_preview_xy_acceleration_mm_s2": 200.0,
+  "default_sample_hz": 15.0,
+  "minimum_path_point_spacing_mm": 0.6,
+  "maximum_initial_position_error_mm": 5.0,
+  "maximum_estimated_lag_seconds": 15.0,
+  "maximum_queued_ahead_seconds": 1.2,
+  "ui_batching_enabled": true,
+  "batch_max_moves": 3,
+  "batch_max_wait_ms": 150
+}
