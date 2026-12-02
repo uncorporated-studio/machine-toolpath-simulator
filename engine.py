@@ -11,7 +11,7 @@ import threading
 import time
 from collections import deque
 from telemetry import RunLog
-from timeline_playback import scheduled_intervals, timing_preview
+from timeline_playback import scheduled_intervals, timing_preview, validate_factor
 
 from duet_client import DuetClient, DuetError, axes_from_model, machine_position
 
@@ -23,6 +23,18 @@ def require_number(value):
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
         raise ValueError("Expected a finite number")
     return float(value)
+
+
+def axes_above_acceleration_cap(model):
+    axes = axes_from_model(model)
+    above = []
+    for letter in ("X", "Y"):
+        value = axes.get(letter, {}).get("acceleration")
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"Cannot verify Duet {letter} acceleration")
+        if value > CONFIG["maximum_xy_acceleration_mm_s2"]:
+            above.append(letter)
+    return above
 
 
 def drawing_bounds(box):
@@ -186,6 +198,7 @@ class Engine:
         self.frame_index = 0
         self.lengths = []
         self.box = dict(CONFIG["default_drawing_box_mm"])
+        self.positioning = False
         self.playing = False
         self.stop_event = threading.Event()
         self.mode = "simulation"
@@ -307,10 +320,11 @@ class Engine:
         return {"status": self.machine_state, "axes": self.machine,
                 "limits": {k: [a.get("min"), a.get("max")] for k, a in axes_from_model(model).items() if k in ("X", "Y", "Z")}}
 
-    def _check_ready(self):
+    def _check_ready(self, *, move_to_start=False, model=None):
         if self.duet is None:
             raise ValueError("Connect to DSF first")
-        model = self.duet.model()
+        if model is None:
+            model = self.duet.model()
         status = model.get("state", {}).get("status", "unknown")
         if status != "idle":
             raise ValueError(f"Machine must be idle (currently: {status})")
@@ -321,7 +335,7 @@ class Engine:
                 raise ValueError(f"Machine axis {axis_name} must be homed")
             declared = CONFIG["hard_limits_mm"][axis_name]
             actual_min, actual_max = axis.get("min"), axis.get("max")
-            if actual_min is None or actual_max is None:
+            if not all(isinstance(v, (float, int)) and math.isfinite(v) for v in (actual_min, actual_max)):
                 raise ValueError(f"Cannot read actual machine limits for {axis_name}")
             # Never move beyond both user config.g and live Object Model constraints.
             if axis_name in ("X", "Y"):
@@ -330,11 +344,11 @@ class Engine:
                     if value < max(declared[0], actual_min) + 1 or value > min(declared[1], actual_max) - 1:
                         raise ValueError(f"Path exceeds {axis_name} live machine limits")
         pos = machine_position(model)
-        if pos["x"] is None or pos["y"] is None or pos["z"] is None:
+        if not all(isinstance(v, (float, int)) and math.isfinite(v) for v in pos.values()):
             raise ValueError("Cannot determine current XYZ machine position")
         err = math.hypot(pos["x"] - self.path[0][0], pos["y"] - self.path[0][1])
         max_err = CONFIG["maximum_initial_position_error_mm"]
-        if err > max_err:
+        if not move_to_start and err > max_err:
             raise ValueError(f"Move manually to path start X{self.path[0][0]:.2f} Y{self.path[0][1]:.2f} first (distance {err:.1f} mm; max {max_err} mm). Keep the tool lifted.")
         return model
 
@@ -386,13 +400,16 @@ class Engine:
             if not self.frame_times:
                 raise ValueError("Load a camera timeline first")
             return timing_preview(self.path, self.frame_times, factor, CONFIG["maximum_test_feed_mm_min"],
-                                  CONFIG["timeline_preview_xy_acceleration_mm_s2"])
+                                  CONFIG["maximum_xy_acceleration_mm_s2"])
 
     def start(self, data):
         mode = str(data.get("mode", "simulation"))
         rate = float(data.get("sample_hz", self.rate))
         speed = float(data.get("sim_speed", self.speed))
         feed = float(data.get("feed_mm_min", self.feed))
+        move_to_start = data.get("move_to_start", False)
+        if type(move_to_start) is not bool:
+            raise ValueError("move_to_start must be true or false")
         batching = data.get("batching", False)
         if not isinstance(batching, bool):
             raise ValueError("Batching must be on or off")
@@ -411,17 +428,29 @@ class Engine:
                 raise ValueError("Loaded path changed. Review the current path before playing")
             factor = data.get("playback_factor", 1.)
             if self.frame_times:
-                preview = self.preview_timeline(factor)
-                if mode == "live" and (preview["speed_count"] or preview["accel_count"]):
-                    raise ValueError("Reduce JSON playback speed until the timing preview is within both limits")
+                validate_factor(factor)
+            approach_distance = 0.
             if mode == "live":
-                model = self._check_ready()
+                if move_to_start and "path_revision" not in data:
+                    raise ValueError("Review the loaded start position before live playback")
+                model = self._check_ready(move_to_start=move_to_start)
+                self.machine = machine_position(model)
+                if move_to_start:
+                    approach_distance = math.dist((self.machine["x"], self.machine["y"]), self.path[0])
+                    if not 0 < CONFIG["positioning_feed_mm_min"] <= CONFIG["maximum_test_feed_mm_min"]:
+                        raise ValueError("Positioning feed exceeds the configured range")
                 if self.frame_times and model.get("move", {}).get("speedFactor") != 1:
                     raise ValueError("Set Duet speed override to 100% for timed JSON playback")
                 # Mode is changed only when a physical run is explicitly selected.
                 # G53 on EVERY move avoids tool and workplace offsets.
                 self.duet.code("G21", asynchronous=False)
                 self.duet.code("G90", asynchronous=False)
+                above = axes_above_acceleration_cap(model)
+                if above:
+                    cap = CONFIG["maximum_xy_acceleration_mm_s2"]
+                    self.duet.code("M201 " + " ".join(f"{axis}{cap:g}" for axis in above), asynchronous=False)
+                    if axes_above_acceleration_cap(self.duet.model()):
+                        raise ValueError("Duet did not confirm the XY acceleration cap")
             self.stop_event = threading.Event()
             self.mode, self.speed, self.feed, self.rate = mode, speed, feed, rate
             self.playback_factor = factor if self.frame_times else 1.
@@ -451,16 +480,72 @@ class Engine:
             self.speed_factor = None
             self.last_status_time = None
             self.started = time.monotonic()
-            self._log('start', note=f"Camera timeline at {factor:g}x" if self.frame_times else f"Only XY commands streamed; batching={'ON' if batching else 'OFF'}; user must verify Z clearance")
             self.frame_index = 0
-            simulate = self._run_timeline if self.frame_times else self._run_simulator
-            self.workers = [threading.Thread(target=simulate, daemon=True)]
-            if mode == "live":
-                self.workers += [threading.Thread(target=self._poll_status, daemon=True),
-                                 threading.Thread(target=self._send_timeline if self.frame_times else self._send_loop, daemon=True)]
-            for worker in self.workers:
+            self.positioning = approach_distance > CONFIG["positioning_tolerance_mm"]
+            if self.positioning:
+                worker = threading.Thread(target=self._position_then_play, args=(approach_distance,), daemon=True)
+                self.workers = [worker]
                 worker.start()
+            else:
+                self._begin_playback()
         return {"running": True, "mode": mode}
+
+    def _begin_playback(self, approach_seconds=0.):
+        # Called under the engine lock, including the handoff from positioning.
+        self.positioning = False
+        self.started = time.monotonic()
+        note = f"Camera timeline at {self.playback_factor:g}x" if self.frame_times else f"XY playback; batching={self.batching}"
+        if approach_seconds:
+            note += f"; positioned at start in {approach_seconds:.2f}s before playback"
+        self._log("start", note=note)
+        simulate = self._run_timeline if self.frame_times else self._run_simulator
+        self.workers = [threading.Thread(target=simulate, daemon=True)]
+        if self.mode == "live":
+            sender = self._send_timeline if self.frame_times else self._send_loop
+            self.workers += [threading.Thread(target=self._poll_status, daemon=True),
+                             threading.Thread(target=sender, daemon=True)]
+        for worker in self.workers:
+            worker.start()
+
+    def _position_then_play(self, distance):
+        feed = CONFIG["positioning_feed_mm_min"]
+        deadline = self.started + 30 + 2 * distance * 60 / feed
+        try:
+            with self.lock:
+                if self.stop_event.is_set():
+                    return
+                self.last_command = gcode_move(self.path[0], feed)
+                self.duet.code(self.last_command, asynchronous=True)
+            while not self.stop_event.is_set():
+                model = self.duet.model()
+                pos = machine_position(model)
+                status = model.get("state", {}).get("status")
+                with self.lock:
+                    if self.stop_event.is_set():
+                        return
+                    self.machine, self.machine_state = pos, status
+                    if status not in ("idle", "busy"):
+                        raise RuntimeError(f"Positioning stopped: Duet status {status}")
+                    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in pos.values()):
+                        raise RuntimeError("Lost machine position during approach")
+                    if axes_above_acceleration_cap(model):
+                        raise RuntimeError("XY acceleration exceeds the live cap")
+                    axes = axes_from_model(model)
+                    if not all(axes.get(a, {}).get("homed") for a in ("X", "Y", "Z")):
+                        raise RuntimeError("Lost homing during approach")
+                    if self.frame_times and model.get("move", {}).get("speedFactor") != 1:
+                        raise RuntimeError("Duet speed override changed during positioning")
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Timed out waiting for Duet to reach the path start")
+                    if status == "idle" and math.dist((pos["x"], pos["y"]), self.path[0]) <= CONFIG["positioning_tolerance_mm"]:
+                        self._check_ready(model=model)
+                        self._begin_playback(time.monotonic() - self.started)
+                        return
+                self.stop_event.wait(.15)
+        except Exception as exc:
+            with self.lock:
+                if not self.stop_event.is_set():
+                    self._fail(exc)
 
     def stop(self):
         # STOP SENDING is NOT a hardware emergency stop. Already queued RRF
@@ -470,6 +555,7 @@ class Engine:
             if self.runlog:
                 self.runlog.close()
             self.stop_event.set()
+            self.positioning = False
             self.playing = False
             self.queue.clear()
         return {"stopped_sending": True, "warning": "Queued Duet moves may still execute. Use hardware E-stop if unsafe."}
@@ -481,6 +567,7 @@ class Engine:
                 self.runlog.close()
             self.error = str(message)
             self.stop_event.set()
+            self.positioning = False
             self.playing = False
             self.queue.clear()
 
@@ -516,8 +603,6 @@ class Engine:
                 with self.lock:
                     self.latest_t = min(duration, elapsed)
                     self.sim_head = interpolate(self.path, self.lengths, min(self.lengths[-1], elapsed * self.speed))
-                    if self.mode == "live" and self.estimated_lag > CONFIG["maximum_estimated_lag_seconds"]:
-                        raise RuntimeError("Estimated machine lag exceeds 15 seconds. Streaming stopped; Duet may finish queued moves.")
                 while idx * period <= elapsed + 1e-6 and idx * period < duration:
                     timestamp = idx * period
                     distance = min(self.lengths[-1], timestamp * self.speed)
@@ -576,10 +661,12 @@ class Engine:
                 batch = []
                 with self.lock:
                     credit_end = self.machine_time + lead
+                    distance_end = self.progress_mm + CONFIG["maximum_test_feed_mm_min"] * lead / 60
                 send_before = interval.start + CONFIG["batch_max_wait_ms"] / 1000
                 limit = CONFIG["batch_max_moves"] if self.batching else 1
                 while (interval and interval.command and len(batch) < limit
-                       and interval.end <= credit_end + 1e-8 and interval.start <= send_before):
+                       and interval.end <= credit_end + 1e-8 and interval.distance <= distance_end + 1e-8
+                       and interval.start <= send_before):
                     batch.append(interval)
                     interval = next(intervals, None)
                 if not batch:
@@ -639,6 +726,8 @@ class Engine:
                 with self.lock:
                     self.machine = pos
                     self.machine_state = status
+                    if axes_above_acceleration_cap(model):
+                        raise RuntimeError("XY acceleration exceeds the live cap")
                     sf = model.get('move', {}).get('speedFactor')
                     self.speed_factor = sf if isinstance(sf, (int, float)) else None
                     poll_interval_ms = (1000 * (poll_finished - self.last_poll_monotonic)
@@ -664,8 +753,6 @@ class Engine:
                                 self.machine_time = max(self.machine_time, min(self.sent_time, source_t / self.playback_factor))
                             self.estimated_lag = max(0., poll_finished - self.started - self.machine_time)
                             self.send_lag = max(0., self.sent_time - self.machine_time)
-                            if self.estimated_lag > CONFIG["maximum_estimated_lag_seconds"]:
-                                raise RuntimeError("Timeline lag exceeded cutoff. Stopped sending.")
                         else:
                             self.estimated_lag = max(0., (self.latest_t - self.progress_mm / self.speed))
                             self.send_lag = max(0., self.sent_progress_mm / self.speed - self.progress_mm / self.speed)
@@ -832,7 +919,7 @@ class Engine:
                 "path_length_mm": round(self.lengths[-1], 1) if self.lengths else 0,
                 "box": self.box,
                 "start": [round(v, 2) for v in self.path[0]] if self.path else None,
-                "playing": self.playing, "sim_complete": self.sim_complete,
+                "playing": self.playing, "positioning": self.positioning, "sim_complete": self.sim_complete,
                 "mode": self.mode, "error": self.error,
                 "sim_position": self.sim_head,
                 "machine_position": self.machine,

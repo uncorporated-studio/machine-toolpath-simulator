@@ -6,9 +6,9 @@ The included camera recording has 19,931 frames at nominally 30 fps over 664.333
 
 The original recording retains normalized coordinates (`nx`, `ny`), height (`h`), color index (`c`), mode, person ID and people count (`n`). Use the optional **First JSON frame** and **Last JSON frame** fields before loading to test an excerpt. Frame numbers start at 1 and include both ends. An excerpt uses the same mapped coordinates as the full recording. Start the machine at the displayed excerpt start for live tests.
 
-Set **JSON playback speed** from 0.001× to 1×. At 0.5× each interval and pause takes twice as long. The timing preview marks intervals exceeding the configured feed ceiling or estimated per-axis acceleration in red. It estimates acceleration from consecutive segment velocities and their midpoint times, including a start and finish at rest. Its default 200 mm/s² reference comes from B1. Verify the active acceleration in DWC, especially after restarting the controller. Corners, firmware planning and HTTP latency can affect physical timing.
+Set **JSON playback speed** from 0.001× to 1×. At 0.5× each interval and pause takes twice as long. The timing preview marks intervals exceeding the configured feed ceiling or estimated per-axis acceleration in red. It estimates acceleration from consecutive segment velocities and their midpoint times, including a start and finish at rest. The current experiment uses an F10000 feed ceiling and a 300 mm/s² per-axis acceleration cap. B1 used F5400 and 200 mm/s². Verify the active acceleration in DWC, especially after restarting the controller. Corners, firmware planning and HTTP latency can affect physical timing.
 
-Simulate first. For a supervised XY air test, lift the tool, position at the displayed start, connect, select **LIVE machine**, and press **Play**. JSON live playback checks the same homing, XY limit and start-position conditions as SVG playback, requires 100% speed override, and checks the timing limits again on the server. Moves use per-segment feeds. Consecutive stationary frames become a timed hold after prior motion finishes. The sender supports batching and limits estimated submitted lead in scaled timeline seconds. Long intervals can be split to fit that allowance. Stop ends submission and any host-side hold. Already accepted moves may finish.
+Simulate first. For a supervised XY air test, lift the tool, connect, select **LIVE machine**, and press **Play**. Confirm clear straight-line travel to the displayed start. The bridge positions XY at F600 (10 mm/s) with Z unchanged, then starts the playback clock once Duet reports idle within 0.05 mm of the start. Travel time is excluded from playback timing. Stop Sending during positioning cancels the pending playback; an accepted approach move can still finish. JSON live playback checks the same homing, XY limit and start-position conditions as SVG playback and requires 100% speed override. The camera clock keeps its selected pace through red intervals. The sender caps segment feeds at F10000. Live Play reads the Duet X/Y acceleration limits and lowers only axes above 300 mm/s² using M201 before positioning or streaming. It verifies the active limits. Any reduction remains active until changed or the firmware restarts; the bridge does not save firmware settings. Consecutive stationary frames become a timed hold after prior motion finishes. The sender supports batching and limits estimated submitted lead in scaled timeline seconds. Long intervals can be split to fit that allowance. Stop ends submission and any host-side hold. Already accepted moves may finish.
 
 The CSV includes playback factor and elapsed source time within the selected excerpt. HTTP command timings measure movement submissions. Position-based lag remains an estimate, particularly on overlapping paths. SVG sample rate and path speed apply to SVG playback. G-code export is available for SVG inputs.
 
@@ -69,9 +69,7 @@ Python 3.9+ required. **No pip packages required.**
 7. For a supervised physical **XY air test only**:
    - Confirm there is clear space, all machine axes are homed, and the drawing
      box stays clear of mechanical obstacles.
-   - In Duet Web Control **raise the tool to a verified safe Z** and manually
-     move it to the start coordinates printed by the app. The simulator will
-     refuse to play live if the actual XY position is > 5 mm from the start.
+   - In Duet Web Control **raise the tool to a verified safe Z** and verify clearance along the direct XY approach to the displayed path start. Live Play positions the machine there before playback.
    - Ensure the Duet is idle and no job is executing.
    - Select `LIVE machine — XY only, Z unchanged` and click **Play**.
    - Keep a physical emergency stop close at hand. The red button in the app
@@ -109,7 +107,7 @@ physical region. It is NOT inferred from full axis travel alone.
 Backlog safety in this test:
 - Limits approximate submitted-ahead motion to 1.2s based on reported
   position; this is an *estimate*, not guaranteed RRF queue occupancy.
-- If estimated latency exceeds 5s, it stops submitting further commands.
+- Lag is recorded throughout playback. A growing lag leaves the sender running until completion, a manual stop or a machine/communication fault.
 - It doesn't silently drop chunks or teleport to a later path coordinate.
 - It doesn't flush moves already accepted by Duet.
 

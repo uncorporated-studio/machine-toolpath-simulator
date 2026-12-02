@@ -3,9 +3,13 @@ import math
 from typing import NamedTuple
 
 
-def timing_preview(path, times, factor, feed_limit, acceleration_limit):
+def validate_factor(factor):
     if isinstance(factor, bool) or not isinstance(factor, (int, float)) or not 0.001 <= factor <= 1:
         raise ValueError("Use a JSON playback speed between 0.001× and 1×")
+
+
+def timing_preview(path, times, factor, feed_limit, acceleration_limit):
+    validate_factor(factor)
     peak_speed = peak_accel = 0.
     speed_count = accel_count = 0
     first_speed = first_accel = None
@@ -61,9 +65,11 @@ def scheduled_intervals(path, times, lengths, factor, lead, feed_limit):
             duration = (times[j] - times[i]) / factor
             distance = math.dist(path[i], path[j])
             feed = (distance / duration) * 60
-            if not 0 < feed <= feed_limit:
-                raise ValueError(f"JSON frame {j + 1} requests F{feed:g} outside the permitted range up to F{feed_limit:g}")
-            parts = max(1, math.ceil(duration / (lead / 2)))
+            feed = min(feed, feed_limit)
+            if not math.isfinite(feed) or feed <= 0:
+                raise ValueError("Invalid movement feed")
+            # Bound individual moves even when a camera interval calls for a large jump.
+            parts = max(1, math.ceil(max(duration, distance * 60 / feed) / (lead / 2)))
             for part in range(1, parts + 1):
                 u = part / parts
                 x, y = (a + (b - a) * u for a, b in zip(path[i], path[j]))

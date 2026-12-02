@@ -20,7 +20,7 @@ class TestOfflineExport(unittest.TestCase):
 
     def test_configured_limits_are_respected(self):
         with self.assertRaisesRegex(ValueError,'outside permitted'):
-            self.e.export_gcode({"sample_hz":15,"sim_speed":20,"feed_mm_min":5401})
+            self.e.export_gcode({"sample_hz":15,"sim_speed":20,"feed_mm_min":10001})
         with self.assertRaisesRegex(ValueError,'outside permitted'):
             self.e.export_gcode({"sample_hz":0,"sim_speed":20,"feed_mm_min":1800})
 

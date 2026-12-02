@@ -10,11 +10,12 @@ class FakeDuet:
     def __init__(self, start):
         self.pos = {"x": start[0], "y": start[1], "z": -15.0}
         self.base = 'http://fake-duet'
+        self.acceleration = {"X":200, "Y":200, "Z":100}
         self.http_posts = []
         self.fail_batch = False
 
     def model(self):
-        axes = [dict(letter=l, homed=True, min=limits[0], max=limits[1],
+        axes = [dict(letter=l, homed=True, acceleration=self.acceleration[l], min=limits[0], max=limits[1],
                      machinePosition=self.pos[l.lower()])
                 for l, limits in CONFIG["hard_limits_mm"].items()]
         return {"state": {"status": "idle"}, "move": {"axes": axes, "speedFactor": 1}}
@@ -30,6 +31,9 @@ class FakeDuet:
         for command in commands: self._move(command)
 
     def _move(self, code):
+        if code.startswith("M201 "):
+            for word in code.split()[1:]:
+                self.acceleration[word[0]] = float(word[1:])
         if code.startswith("G53 G1"):
             for part in code.split():
                 if part.startswith('X'): self.pos['x'] = float(part[1:])

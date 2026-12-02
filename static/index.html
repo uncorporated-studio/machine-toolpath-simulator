@@ -110,7 +110,7 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
           <polyline id="mach_line" fill="none" stroke-width="2.5"/>
           <circle id="machine_dot" r="5" visibility="hidden"/>
         </svg>
-        <div class="legend"><span class="risk">Over Limit</span><span>Original / Simulator</span><span class="machine">Machine (Reported)</span></div>
+        <div class="legend"><span class="risk">Demand Above Cap</span><span>Original / Simulator</span><span class="machine">Machine (Reported)</span></div>
         <div class="metrics">
           <div class="metric"><b id="clock">0.0 s</b><span>Simulation time</span></div>
           <div class="metric"><b id="lag">—</b><span>Estimated lag</span></div>
@@ -142,7 +142,7 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
         </div>
         <label for="sample_hz">Sample Rate · Hz</label><input id="sample_hz" type="number" value="15" min="1" max="40" step="1">
         <label for="sim_speed">Simulator Path Speed · mm/s</label><input id="sim_speed" type="number" value="20" min="1" max="100" step="1">
-        <label for="feed_mm_min">G-Code Feed · mm/min</label><input id="feed_mm_min" type="number" value="1800" min="60" max="5400" step="100">
+        <label for="feed_mm_min">G-Code Feed · mm/min</label><input id="feed_mm_min" type="number" value="1800" min="60" max="10000" step="100">
       </div>
       <div class="panel">
         <h2 id="mode_title">Simulation Mode</h2>
@@ -297,7 +297,7 @@ function updateView(state) {
   $('poll_time').textContent=state.last_poll_ms==null?'—':state.last_poll_ms.toFixed(0)+' / '+state.max_poll_ms.toFixed(0)+' ms';
   $('status_age').textContent=state.status_age_s==null?'':'Status age: '+state.status_age_s.toFixed(2)+' s';
   setLink('download_log', state.log_available ? '/api/diagnostics.csv' : null);
-  $('status').textContent=`${state.playing?'PLAYING':(state.sim_complete?(state.mode==='live'?'STREAM SUBMITTED — DUET MAY STILL MOVE':'SIMULATION FINISHED'):'IDLE')} · ${state.mode.toUpperCase()} · Duet ${state.machine_status||'not connected'} · ahead ${state.submitted_ahead_s.toFixed(2)} s`;
+  $('status').textContent=`${state.positioning?'POSITIONING TO START':state.playing?'PLAYING':(state.sim_complete?(state.mode==='live'?'STREAM SUBMITTED — DUET MAY STILL MOVE':'SIMULATION FINISHED'):'IDLE')} · ${state.mode.toUpperCase()} · Duet ${state.machine_status||'not connected'} · ahead ${state.submitted_ahead_s.toFixed(2)} s`;
   const sim=state.sim_position;
   $('positions').textContent=`Simulator XY: ${sim?sim.map(v=>v.toFixed(2)).join(', '):'—'} mm (Z constant / not sent)\nDuet machine XYZ: ${fmtPos(machine)}\nStart XY: ${state.start?state.start.join(', '):'—'} mm`;
   $('gcode').textContent='Latest submitted G-code: '+(state.last_command || '—');
@@ -344,7 +344,7 @@ async function refreshTiming() {
     if(serial!==previewRequest || revision!==currentState?.path_revision)return;
     const runs=r.flagged.map(([start,end])=>'M'+projectedPath.slice(start,end+1).join(' L'));
     $('flagged').setAttribute('d',runs.join(' '));
-    $('timing').textContent=`Plan ${r.duration_s.toFixed(2)} s\nPeak ${r.peak_speed.toFixed(2)} / ${r.speed_limit} mm/s\nAccel. ${r.peak_accel.toFixed(1)} / ${r.accel_limit} mm/s²`;
+    $('timing').textContent=`Plan ${r.duration_s.toFixed(2)} s\nRequested ${r.peak_speed.toFixed(2)} / ${r.speed_limit} mm/s\nEstimated accel. ${r.peak_accel.toFixed(1)} / ${r.accel_limit} mm/s²`;
   } catch(err) {
     if(serial===previewRequest && revision===currentState?.path_revision) {
       $('timing').textContent=err.message;
@@ -360,14 +360,18 @@ $('file').onchange=()=>{
 };
 async function play(){
   const mode=$('mode').value;
+  const state=currentState;
+  if(!state?.start)throw new Error('Load a path before playing.');
+  const config=await api('config');
   if(mode==='live'){
-    const start=currentState?.start;
-    if(!confirm(`LIVE XY MOTION: Is the tool safely lifted, the machine homed and idle, and the head already near path start X${start?.[0]??'?'} Y${start?.[1]??'?'}?\n\nStop sending cannot cancel queued firmware moves. Ensure hardware emergency stop is accessible.`))return;
+    const [x,y]=state.start;
+    if(!confirm(`Move directly to start X${x} Y${y} at F${config.positioning_feed_mm_min}, then play? Z stays at its current height. Confirm the tool is lifted and the entire straight approach is clear.\n\nStop Sending cannot cancel a move already accepted by Duet.`))return;
   }
-  const batching=(await api('config')).ui_batching_enabled;
-  await api('play',currentState?.timeline ? {mode,batching,path_revision:currentState.path_revision,playback_factor:number('factor')} : {mode,sample_hz:number('sample_hz'),sim_speed:number('sim_speed'),feed_mm_min:number('feed_mm_min'),batching});
+  const batching=config.ui_batching_enabled;
+  const request={mode,batching,path_revision:state.path_revision,move_to_start:mode==='live'};
+  await api('play',state.timeline ? {...request,playback_factor:number('factor')} : {...request,sample_hz:number('sample_hz'),sim_speed:number('sim_speed'),feed_mm_min:number('feed_mm_min')});
   machineTrail=[];lastMachine=null;
-  message(mode==='live'?`Streaming live XY commands (${batching?'BATCHED':'BASELINE'}). Monitor machine and keep your hardware emergency stop within reach.`:'Simulation playing. No hardware movements.');
+  message(mode==='live'?`Live XY sequence started (${batching?'BATCHED':'BASELINE'}). Monitor machine and keep your hardware emergency stop within reach.`:'Simulation playing. No hardware movements.');
 }
 async function exportGcode(){
   const payload={sample_hz:number('sample_hz'),sim_speed:number('sim_speed'),feed_mm_min:number('feed_mm_min')};

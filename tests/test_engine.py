@@ -1,6 +1,8 @@
 """Run with: python3 -m unittest discover -s tests -v"""
 import math
 import time
+import threading
+from unittest.mock import patch
 import unittest
 
 from engine import Engine, CONFIG, interpolate, map_svg_points
@@ -21,20 +23,20 @@ class TestPathMapping(unittest.TestCase):
     def test_interpolation(self):
         self.assertEqual(interpolate([(0, 0), (100, 0)], [0, 100], 25), [25, 0])
 
-    def test_f5400_allowed_in_simulation(self):
+    def test_f10000_allowed_in_simulation(self):
         e = Engine()
         e.set_path([[0, 0], [100, 0]], e.box)
-        e.start({"mode": "simulation", "sample_hz": 15, "sim_speed": 20, "feed_mm_min": 5400})
+        e.start({"mode": "simulation", "sample_hz": 15, "sim_speed": 20, "feed_mm_min": 10000})
         try:
-            self.assertEqual(e.feed, 5400)
+            self.assertEqual(e.feed, 10000)
         finally:
             e.stop()
 
-    def test_f5401_rejected(self):
+    def test_f10001_rejected(self):
         e = Engine()
         e.set_path([[0, 0], [100, 0]], e.box)
-        with self.assertRaisesRegex(ValueError, "5400"):
-            e.start({"mode": "simulation", "feed_mm_min": 5401})
+        with self.assertRaisesRegex(ValueError, "10000"):
+            e.start({"mode": "simulation", "feed_mm_min": 10001})
 
     def test_end_of_simulation(self):
         e = Engine()
@@ -57,7 +59,7 @@ class FakeDuet:
     def model(self):
         axes = []
         for letter, span in CONFIG["hard_limits_mm"].items():
-            axes.append(dict(letter=letter, homed=True, min=span[0], max=span[1],
+            axes.append(dict(letter=letter, homed=True, acceleration=200, min=span[0], max=span[1],
                              machinePosition=self.pos[letter.lower()]))
         return {"state": {"status": "idle"}, "move": {"axes": axes}}
 
@@ -79,6 +81,44 @@ class TestDuetSafety(unittest.TestCase):
         e.duet = FakeDuet({"x": 0, "y": 0, "z": -15})
         with self.assertRaisesRegex(ValueError, "Move manually to path start"):
             e.start({"mode": "live"})
+
+    def test_live_positioning_before_clock_and_stop_during_approach(self):
+        for cancel in (True, False):
+            with self.subTest(cancel=cancel):
+                e = Engine()
+                e.set_path([[0, 0], [100, 0]], e.box)
+                x, y = e.path[0]
+                d = FakeDuet({"x": x - 20, "y": y, "z": -15})
+                e.duet = d
+                sent = threading.Event()
+                def code(command, asynchronous=True):
+                    d.commands.append(command)
+                    if command.startswith("G53"):
+                        sent.set()
+                with patch.object(d, "code", side_effect=code):
+                    e.start({"mode":"live", "move_to_start":True, "path_revision":e.path_revision})
+                    try:
+                        self.assertTrue(sent.wait(1))
+                        self.assertTrue(e.state()["positioning"])
+                        self.assertEqual(e.latest_t, 0)
+                        self.assertEqual(e.samples_generated, 0)
+                        self.assertEqual(d.commands, ["G21", "G90", f"G53 G1 X{x:.3f} Y{y:.3f} F600"])
+                        if cancel:
+                            e.stop()
+                        d.pos["x"] = x
+                        deadline = time.monotonic() + 1
+                        while not cancel and e.samples_generated == 0 and time.monotonic() < deadline:
+                            time.sleep(.01)
+                        if cancel:
+                            for worker in e.workers:
+                                worker.join(1)
+                            self.assertEqual(len(d.commands), 3)
+                            self.assertEqual(e.samples_generated, 0)
+                        else:
+                            self.assertGreater(e.samples_generated, 0)
+                            self.assertFalse(e.state()["positioning"])
+                    finally:
+                        e.stop()
 
     def test_previous_run_deadline_does_not_end_new_run(self):
         e = Engine()
