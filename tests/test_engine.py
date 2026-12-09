@@ -12,9 +12,9 @@ class TestPathMapping(unittest.TestCase):
     def test_negative_y_bounds(self):
         box = dict(CONFIG["default_drawing_box_mm"])
         points, lengths = map_svg_points([[0, 0], [100, 0], [100, 100]], box, 0.1)
-        self.assertEqual(points[0], (410, -550))
-        self.assertEqual(points[-1], (810, -950))
-        self.assertAlmostEqual(lengths[-1], 800)
+        self.assertEqual(points[0], (110, -250))
+        self.assertEqual(points[-1], (1110, -1250))
+        self.assertAlmostEqual(lengths[-1], 2000)
 
     def test_reject_outside_margins(self):
         with self.assertRaises(ValueError):
@@ -51,6 +51,8 @@ class TestPathMapping(unittest.TestCase):
 
 
 class FakeDuet:
+    connected = True
+
     def __init__(self, pos):
         self.pos = pos
         self.commands = []

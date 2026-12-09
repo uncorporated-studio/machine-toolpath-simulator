@@ -1,4 +1,50 @@
+# Drawing Machine Toolpath Simulator
+
+## v1.5 experimental Raspberry Pi bridge
+
+Run the bridge on the Pi that hosts Duet Software Framework (DSF). The browser can stay on the Mac. The Pi schedules the recording and writes the diagnostic CSV. Choose a transport when starting the app.
+
+| Mode | Bridge host | Movement commands | Machine status |
+| --- | --- | --- | --- |
+| `mac-http` (default) | Mac | HTTP to the configured Duet URL | Same URL |
+| `pi-http` | Pi | HTTP to `127.0.0.1` | Local HTTP |
+| `pi-codestream` | Pi | Persistent DSF Unix socket | Local HTTP |
+
+On the Pi, use an account with access to DSF and Python 3.9 or later. In a fresh checkout:
+
+```sh
+git clone --branch v1.5-pi-bridge https://github.com/uncorporated-studio/machine-toolpath-simulator.git
+cd machine-toolpath-simulator
+PLOTTER_BRIDGE_MODE=pi-codestream python3 app.py
+```
+
+On the Mac, substitute your Pi login for `PI_USER` and leave the tunnel running:
+
+```sh
+ssh -N -L 8766:127.0.0.1:8765 PI_USER@sofia-plotter.local
+```
+
+Open `http://127.0.0.1:8766`. The connection card displays the selected bridge mode. **Connect** reads status and, in CodeStream mode, checks the socket with a motion-free echo. The CodeStream handshake requests IPC protocol 12 on `/run/dsf/dcs.sock`, as defined in DSF 3.6.1. Both Pi modes read status from `http://127.0.0.1/machine/model` using a local DSF session. If CodeStream connection fails, check the Pi's DSF version, socket access and error shown in the console. [DSF IPC reference](https://duet3d.github.io/DuetSoftwareFramework/articles/ipc.html)
+
+For a transport comparison, run the same JSON frames (242–494) at 0.5× with the same work area, XY acceleration, feed cap, batching and start position. First record `mac-http`, then `pi-http`, then `pi-codestream`. Restart the app with the corresponding mode between completed runs. Compare elapsed time at `reported_endpoint`, peak estimated lag, motion submission times and status-poll times. The camera clock starts after positioning. On status rows, `requested_speed_mm_s` and `top_speed_mm_s` capture the current move reported by the firmware when available. These snapshots can miss short moves between polls.
+
+Every CSV row identifies the `bridge_mode`. `movement_submissions` counts acknowledged movement batches or individual moves across transports. The historical `http_requests` column counts only movement HTTP requests. CodeStream sends each batch with an echo marker and waits for its reply in command order. A send measurement includes this acknowledgement. The engine uses `M400` where playback requires physical completion. A lost command reply ends submission and requires an explicit reconnect. Check the machine's position and status before starting another run.
+
 ## Controlled camera timeline playback
+
+**Path Resampling** applies to camera JSON when you click **Load / Rescale Path**. Enter `0` for the original frame-by-frame plan or try `0.5` for a half-millimetre tolerance. The bridge maps the selected frame range into the work area first. It then combines movements only when a straight move stays within the tolerance of the recorded XY position at every original timestamp. It keeps both endpoints, stationary intervals, and turns of 45° or more. The dashed line shows the recording. Timelines with an `orbit` signal use the machine pattern described below.
+
+**Recorded orbit signals.** When a selected frame has `mode="orbit"`, the simulator continues along the recorded XY while the machine draws a 10 mm radius circle at F2000. The last tracked XY lies on the circumference. A range starting inside an orbit uses the preceding tracked XY when available. The work area must contain the entire circle. Edit `orbit_pattern.py` to change the radius, feed or number of arcs per turn.
+
+Each turn uses 32 tangent XY arcs. The bridge queues up to 12 arcs and replenishes them as Duet reports progress around the circle. It stops submitting arcs at the recorded switch back to tracking and waits for outstanding motion once at the end. Even a brief orbit gets one arc. When tracking resumes, the next move joins the last arc endpoint to the first resumed XY. An intervening idle or paused signal holds that endpoint. Camera playback speed changes the time available for repetitions. The orbit feed stays fixed. The cyan preview shows machine commands at nominal orbit speed. During a live run, the lighter cyan path shows submitted geometry and the stronger line shows Duet’s reported positions. The CSV records each orbit submission as `orbit_arc`. Frames 247–348 of the supplied recording include a complete line–orbit–line transition.
+
+**2 s Lookahead · Merge & Smooth** is optional for recorded JSON. Choose the playback speed and resampling tolerance, enable lookahead, then click **Load / Rescale Path**. The console confirms the applied mode and the timing preview shows camera-path demand. For timelines without orbit signals it also counts G1 commands including queue splits. Reload after changing playback speed in this mode. A ready recording supplies the future frames immediately.
+
+The planner reads up to two playback seconds of frames per window (one second of recording at 0.5×). Holds, reversals, sharp turns and changes away from the window's direction end a window early. It fits straight chords within the selected spatial tolerance in millimetres and assigns consecutive forward moves a shared feedrate based on their combined length and recorded duration. A short stitched repeat can sit inside the same feedrate window as its neighboring moves. Interior camera timestamps can shift within a window. The window endpoints and durations stay anchored, including both ends of each pause. Streaming still uses the independent 1.2 s queue allowance, F10000 feed ceiling, and 500 mm/s² per-axis cap. The CSV records the active plan in `lookahead_s` (0 or 2).
+
+The default work area is 1000 × 1000 mm, spanning X110 to X1110 and Y−1250 to Y−250. Earlier 400 × 400 mm tests used X410 to X810 and Y−950 to Y−550. Use the same work area when comparing planners.
+
+For comparison runs, keep the frame range, work area, bridge mode and playback speed fixed. The CSV records `resample_tolerance_mm`, `first_frame`, `source_frames` and `planned_points`. Sample counts still refer to original frames. Actual G-code move counts can differ from planned point counts because the sender coalesces holds and divides long moves to respect the queue allowance.
 
 Run `python3 app.py` and open `http://127.0.0.1:8765`. Choose an SVG or a camera timeline JSON from `inputs/`, click **Load / rescale path**, then **Play**.
 
@@ -6,9 +52,9 @@ The included camera recording has 19,931 frames at nominally 30 fps over 664.333
 
 The original recording retains normalized coordinates (`nx`, `ny`), height (`h`), color index (`c`), mode, person ID and people count (`n`). Use the optional **First JSON frame** and **Last JSON frame** fields before loading to test an excerpt. Frame numbers start at 1 and include both ends. An excerpt uses the same mapped coordinates as the full recording. Start the machine at the displayed excerpt start for live tests.
 
-Set **JSON playback speed** from 0.001× to 1×. At 0.5× each interval and pause takes twice as long. The timing preview marks intervals exceeding the configured feed ceiling or estimated per-axis acceleration in red. It estimates acceleration from consecutive segment velocities and their midpoint times, including a start and finish at rest. The current experiment uses an F10000 feed ceiling and a 300 mm/s² per-axis acceleration cap. B1 used F5400 and 200 mm/s². Verify the active acceleration in DWC, especially after restarting the controller. Corners, firmware planning and HTTP latency can affect physical timing.
+Set **JSON playback speed** from 0.001× to 1×. At 0.5× each interval and pause takes twice as long. The timing preview marks intervals exceeding the configured feed ceiling or estimated per-axis acceleration in red. It estimates acceleration from consecutive segment velocities and their midpoint times, including a start and finish at rest. The current simulator ceilings are F10000 (166.7 mm/s) and 500 mm/s² per XY axis. B1 used F5400 and 200 mm/s². Verify the active acceleration in DWC, especially after restarting the controller. Corners, firmware planning and HTTP latency can affect physical timing.
 
-Simulate first. For a supervised XY air test, lift the tool, connect, select **LIVE machine**, and press **Play**. Confirm clear straight-line travel to the displayed start. The bridge positions XY at F600 (10 mm/s) with Z unchanged, then starts the playback clock once Duet reports idle within 0.05 mm of the start. Travel time is excluded from playback timing. Stop Sending during positioning cancels the pending playback; an accepted approach move can still finish. JSON live playback checks the same homing, XY limit and start-position conditions as SVG playback and requires 100% speed override. The camera clock keeps its selected pace through red intervals. The sender caps segment feeds at F10000. Live Play reads the Duet X/Y acceleration limits and lowers only axes above 300 mm/s² using M201 before positioning or streaming. It verifies the active limits. Any reduction remains active until changed or the firmware restarts; the bridge does not save firmware settings. Consecutive stationary frames become a timed hold after prior motion finishes. The sender supports batching and limits estimated submitted lead in scaled timeline seconds. Long intervals can be split to fit that allowance. Stop ends submission and any host-side hold. Already accepted moves may finish.
+Simulate first. For a supervised XY air test, lift the tool, connect, select **LIVE machine**, and press **Play**. Confirm clear straight-line travel to the displayed start. The bridge positions XY at F600 (10 mm/s) with Z unchanged, then starts the playback clock once Duet reports idle within 0.05 mm of the start. Travel time is excluded from playback timing. Stop Sending during positioning cancels the pending playback; an accepted approach move can still finish. JSON live playback checks the same homing, XY limit and start-position conditions as SVG playback and requires 100% speed override. The camera clock keeps its selected pace through red intervals. The sender caps segment feeds at F10000. Live Play reads the Duet X/Y acceleration limits and lowers only axes above 500 mm/s² using M201 before positioning or streaming. It verifies the active limits. Any reduction remains active until changed or the firmware restarts; the bridge does not save firmware settings. Consecutive stationary frames become a timed hold after prior motion finishes. The sender supports batching and limits estimated submitted lead in scaled timeline seconds. Long intervals can be split to fit that allowance. Stop ends submission and any host-side hold. Already accepted moves may finish.
 
 The CSV includes playback factor and elapsed source time within the selected excerpt. HTTP command timings measure movement submissions. Position-based lag remains an estimate, particularly on overlapping paths. SVG sample rate and path speed apply to SVG playback. G-code export is available for SVG inputs.
 

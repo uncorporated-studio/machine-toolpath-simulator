@@ -7,6 +7,8 @@ from duet_client import DuetClient, DuetError
 
 
 class FakeDuet:
+    connected = True
+
     def __init__(self, start):
         self.pos = {"x": start[0], "y": start[1], "z": -15.0}
         self.base = 'http://fake-duet'

@@ -1,0 +1,8 @@
+2026-12-09
+On a line or travel stroke that continues in the same direction, the machine now spreads the next move across repeated positions lasting up to 0.15 seconds of camera time. When the machine reaches a recorded pause late, it waits only for the time left on the camera clock and continues immediately if that pause has already ended.
+
+2026-12-09
+With two-second lookahead enabled, moves that continue in roughly the same direction now share one speed based on their combined distance and time. This lets the pen carry its pace across short repeated positions while keeping the scheduled times at the ends of each group.
+
+2026-12-09
+The machine now draws each 10 mm radius circle in 32 arcs at F2000. The bridge keeps several arcs ready to draw and waits for completion when leaving the circle, so Duet can carry speed through the joins.

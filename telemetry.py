@@ -10,6 +10,8 @@ FIELDS = [
     'commands_submitted','http_requests','batching_enabled','last_batch_size','sim_progress_mm','submitted_progress_mm','machine_progress_mm',
     'machine_x','machine_y','machine_z','machine_status','speed_factor',
     'sample_hz','sim_speed_mm_s','feed_mm_min','note','playback_factor','source_time_s',
+    'bridge_mode','movement_submissions','requested_speed_mm_s','top_speed_mm_s',
+    'resample_tolerance_mm','first_frame','source_frames','planned_points','lookahead_s',
 ]
 
 class RunLog:

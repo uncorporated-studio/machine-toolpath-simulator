@@ -25,6 +25,7 @@ label{display:block;margin:12px 0 4px}
 input,select,button{font:inherit;color:inherit}
 input,select{width:100%;min-width:0;border:1px solid var(--rule);background:#fff;padding:7px 8px;border-radius:3px}
 input[type=number]{font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:auto;vertical-align:middle;margin:0 5px 0 0}
 input:disabled{color:#888;background:#f5f5f3}
 input[type=file]{padding:7px;font-size:12px}
 input::file-selector-button{font:inherit;border:0;border-right:1px solid var(--rule);background:transparent;cursor:pointer;margin-right:8px;padding:3px 8px 3px 0}
@@ -44,7 +45,8 @@ a{color:inherit;text-decoration:underline;text-underline-offset:3px;font-size:12
 #sim_line{stroke:var(--sim)}
 #sim_dot{fill:var(--sim)}
 #flagged{stroke:var(--risk)}
-#mach_line{stroke:var(--machine)}
+#mach_line,#machine_pattern{stroke:var(--machine)}
+#machine_pattern.live{opacity:.45}
 #machine_dot{fill:var(--machine)}
 .legend{margin:10px 0 16px}
 .legend span::before{content:"";display:inline-block;width:16px;height:3px;vertical-align:middle;margin-right:5px;background:var(--sim)}
@@ -82,14 +84,17 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
           <div><label for="first_frame">First Frame</label><input id="first_frame" type="number" min="1" value="1"></div>
           <div><label for="last_frame">Last Frame</label><input id="last_frame" type="number" min="2" placeholder="End of file"></div>
         </div>
+        <label for="resampling">Path Resampling · mm (0 = Off)</label>
+        <input id="resampling" type="number" value="0" min="0" step="any" disabled>
+        <label><input id="lookahead" type="checkbox" disabled>2 s Lookahead · Merge &amp; Smooth</label>
         <h3>Work Area <span class="unit">mm</span></h3>
         <div class="twocol">
-          <div><label for="x_min">X Minimum</label><input id="x_min" type="number" value="410"></div>
-          <div><label for="x_max">X Maximum</label><input id="x_max" type="number" value="810"></div>
-          <div><label for="y_min">Y Minimum</label><input id="y_min" type="number" value="-950"></div>
-          <div><label for="y_max">Y Maximum</label><input id="y_max" type="number" value="-550"></div>
+          <div><label for="x_min">X Minimum</label><input id="x_min" type="number"></div>
+          <div><label for="x_max">X Maximum</label><input id="x_max" type="number"></div>
+          <div><label for="y_min">Y Minimum</label><input id="y_min" type="number"></div>
+          <div><label for="y_max">Y Maximum</label><input id="y_max" type="number"></div>
         </div>
-        <button id="load" class="primary full">Load / Rescale Path</button>
+        <button id="load" class="primary full" disabled>Load / Rescale Path</button>
       </div>
       <div class="panel">
         <h2>Connect To Machine</h2>
@@ -107,10 +112,11 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
           <polyline id="original" fill="none" stroke-width="1.2" stroke-dasharray="3 5"/>
           <polyline id="sim_line" fill="none" stroke-width="2"/>
           <circle id="sim_dot" r="5" visibility="hidden"/>
+          <path id="machine_pattern" fill="none" stroke-width="2"/>
           <polyline id="mach_line" fill="none" stroke-width="2.5"/>
           <circle id="machine_dot" r="5" visibility="hidden"/>
         </svg>
-        <div class="legend"><span class="risk">Demand Above Cap</span><span>Original / Simulator</span><span class="machine">Machine (Reported)</span></div>
+        <div class="legend"><span class="risk">Demand Above Cap</span><span>Original / Simulator</span><span class="machine" id="machine_legend">Machine (Reported)</span></div>
         <div class="metrics">
           <div class="metric"><b id="clock">0.0 s</b><span>Simulation time</span></div>
           <div class="metric"><b id="lag">—</b><span>Estimated lag</span></div>
@@ -120,11 +126,11 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
         <h3>Diagnostics</h3>
         <div class="metrics">
           <div class="metric"><b id="override">—</b><span>Speed override</span></div>
-          <div class="metric"><b id="send_time">—</b><span>HTTP send · last/max</span></div>
+          <div class="metric"><b id="send_time">—</b><span>Move send · last/max</span></div>
           <div class="metric"><b id="send_interval">—</b><span>Send interval</span></div>
           <div class="metric"><b id="poll_time">—</b><span>Status HTTP · last/max</span></div>
         </div>
-        <p class="small" id="batch_status">Batching OFF · HTTP requests: 0</p>
+        <p class="small" id="batch_status">Batching OFF · Submissions: 0</p>
         <div class="row download"><a id="download_log" download aria-disabled="true">Download Latest Run CSV</a><span id="status_age" class="small"></span></div>
         <h3>State</h3>
         <div id="status" class="small">Simulation idle</div>
@@ -152,13 +158,13 @@ pre,#timing{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;ove
       <a id="export" class="export-link" aria-disabled="true">Export G-Code</a>
     </section>
   </div>
-  <footer><span>Version 1.4</span><span>developed by uncorporated studio</span></footer>
+  <footer><span>Version 1.5 · Experimental</span><span>developed by uncorporated studio</span></footer>
 </main>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
 const ns = 'http://www.w3.org/2000/svg';
-let projectedPath = [], path = [], machineTrail = [], lastMachine = null, pollBusy = false, currentState = null;
+let cameraProjection = [], projectedPath = [], path = [], machineTrail = [], lastMachine = null, pollBusy = false, currentState = null;
 function message(text, isError=false) { $('message').textContent = text; $('message').className = isError?'error':''; }
 async function api(route, payload=null) {
   const options = payload === null ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)};
@@ -168,6 +174,7 @@ async function api(route, payload=null) {
   return data;
 }
 const number = id => Number($(id).value);
+const selectedTimeline = () => /\.json$/i.test($('file').files[0]?.name || '');
 const boxValues = () => ({x_min:number('x_min'),x_max:number('x_max'),y_min:number('y_min'),y_max:number('y_max')});
 const makePoint = (x,y) => [Number(x),Number(y)];
 
@@ -255,12 +262,19 @@ function projection(p) {
 }
 function drawLine(el, coords) {$(el).setAttribute('points',coords.map(p=>projection(p).map(v=>v.toFixed(1)).join(',')).join(' '));}
 function updateView(state) {
+  if(!currentState) {
+    for(const key of ['x_min','x_max','y_min','y_max']) $(key).value=state.box[key];
+    $('load').disabled=false;
+  }
   const newInput=state.path_revision!==currentState?.path_revision;
+  const newTrace=state.trace_revision!==currentState?.trace_revision;
   currentState=state;
   if(state.path) {
     path=state.path;machineTrail=[];lastMachine=null;
     projectedPath=path.map(p=>projection(p).map(v=>v.toFixed(1)).join(','));
-    $('original').setAttribute('points', projectedPath.join(' '));
+    cameraProjection=(state.separate_machine_path ?? state.orbit_pattern) && state.original_path ? state.original_path.map(p=>projection(p).map(v=>v.toFixed(1)).join(',')) : projectedPath;
+    if(state.original_path) drawLine('original',state.original_path);
+    else $('original').setAttribute('points', projectedPath.join(' '));
     drawLine('mach_line', []);
   }
   if(path.length && state.sim_position) {
@@ -275,11 +289,25 @@ function updateView(state) {
         count++;
       }
     }
-    $('sim_line').setAttribute('points', projectedPath.slice(0,count).join(' ') + ' ' + projection(state.sim_position).join(','));
+    $('sim_line').setAttribute('points', cameraProjection.slice(0,count).join(' ') + ' ' + projection(state.sim_position).join(','));
     const [x,y]=projection(state.sim_position);
     $('sim_dot').setAttribute('cx',x);$('sim_dot').setAttribute('cy',y);$('sim_dot').setAttribute('visibility','visible');
   }
-  const machine=state.machine_position;
+  const pattern=$('machine_pattern');
+  if(newTrace) pattern.setAttribute('d','');
+  if(state.machine_trace?.length) {
+    const scale=Math.min(844/(state.box.x_max-state.box.x_min),444/(state.box.y_max-state.box.y_min));
+    const commands=state.machine_trace.map(([kind,x,y,r])=>{
+      const end=projection([x,y]).map(v=>v.toFixed(2)).join(' ');
+      return kind==='A' ? `A${r*scale} ${r*scale} 0 0 0 ${end}` : kind+end;
+    });
+    pattern.setAttribute('d',(pattern.getAttribute('d') || '')+' '+commands.join(' '));
+  }
+  pattern.classList.toggle('live',state.mode==='live');
+  $('machine_legend').textContent=(state.separate_machine_path ?? state.orbit_pattern)
+    ? (state.mode==='live' ? 'Machine (Submitted / Reported)' : 'Machine (Preview)') : 'Machine (Reported)';
+  const machine=(state.separate_machine_path ?? state.orbit_pattern) && state.mode==='simulation' ? null : state.machine_position;
+  $('machine_dot').setAttribute('visibility',machine ? 'visible' : 'hidden');
   if(machine && Number.isFinite(machine.x)&&Number.isFinite(machine.y)) {
     const p=[machine.x,machine.y], d=lastMachine?Math.hypot(p[0]-lastMachine[0],p[1]-lastMachine[1]):Infinity;
     if(d>0.15){machineTrail.push(p);lastMachine=p;if(machineTrail.length>5000)machineTrail.shift()}
@@ -290,7 +318,7 @@ function updateView(state) {
   $('lag').textContent=state.mode==='live'?state.estimated_lag_s.toFixed(2)+' s':'—';
   $('pending').textContent=state.unsent_samples;
   $('sent').textContent=state.commands_sent;
-  $('batch_status').textContent=`Batching ${state.batching?'ON':'OFF'} · HTTP requests: ${state.requests_sent??0} · Last batch: ${state.last_batch_size??0} moves`;
+  $('batch_status').textContent=`Batching ${state.batching?'ON':'OFF'} · Submissions: ${state.requests_sent??0} · Last batch: ${state.last_batch_size??0} moves`;
   $('override').textContent=state.speed_override_percent==null?'—':state.speed_override_percent.toFixed(0)+'%';
   $('send_time').textContent=state.last_send_ms==null?'—':state.last_send_ms.toFixed(0)+' / '+state.max_send_ms.toFixed(0)+' ms';
   $('send_interval').textContent=state.last_send_interval_ms==null?'—':state.last_send_interval_ms.toFixed(0)+' ms';
@@ -301,13 +329,19 @@ function updateView(state) {
   const sim=state.sim_position;
   $('positions').textContent=`Simulator XY: ${sim?sim.map(v=>v.toFixed(2)).join(', '):'—'} mm (Z constant / not sent)\nDuet machine XYZ: ${fmtPos(machine)}\nStart XY: ${state.start?state.start.join(', '):'—'} mm`;
   $('gcode').textContent='Latest submitted G-code: '+(state.last_command || '—');
-  $('connection').textContent=state.connected?'Connected to '+state.duet_url:'Disconnected';
+  if(state.duet_url) $('duet_url').value=state.duet_url;
+  $('connection').textContent=`${state.connected?'Connected':'Disconnected'} · ${state.bridge_mode}`;
   if(state.error && $('message').dataset.last!==state.error){message(state.error,true);$('message').dataset.last=state.error}
-  $('timeline_settings').hidden=!state.timeline;
+  $('timeline_settings').hidden=!state.timeline && !selectedTimeline();
   $('factor').disabled=state.playing;
   if(newInput) {
     $('flagged').setAttribute('d','');
     if(state.timeline) {
+      if(!selectedTimeline()) {
+        $('resampling').value=state.resample_tolerance_mm;
+        $('lookahead').checked=Boolean(state.lookahead_s);
+        if(state.lookahead_s) $('factor').value=state.plan_factor;
+      }
       $('mode').value=state.playing ? state.mode : 'simulation';
       if(state.playing) $('factor').value=state.playback_factor;
       refreshTiming();
@@ -330,21 +364,33 @@ async function loadFile(){
   const content=await file.text();
   const timeline=/\.json$/i.test(file.name);
   const box=boxValues();
+  const lookahead=timeline && $('lookahead').checked;
+  if(lookahead && currentState?.lookahead_s===undefined)
+    throw new Error('Restart the simulator to load the server with lookahead support.');
+  const document=timeline ? JSON.parse(content) : null;
+  if(document?.fields?.includes('mode') && currentState?.orbit_pattern===undefined)
+    throw new Error('Restart the Mac or Pi simulator to load orbit pattern support.');
   const result=timeline
-    ? await api('timeline',{timeline:JSON.parse(content),box,first_frame:number('first_frame'),last_frame:$('last_frame').value ? number('last_frame') : null})
+    ? await api('timeline',{timeline:document,box,first_frame:number('first_frame'),last_frame:$('last_frame').value ? number('last_frame') : null,resample_tolerance_mm:number('resampling'),lookahead,playback_factor:number('factor')})
     : await api('load',{points:geometryFromSvg(content),box});
-  message(file.name+' · '+result.points+(timeline?' frames':' points')+' · '+result.length_mm+' mm · start X'+result.start[0]+' Y'+result.start[1]);
+  const counts=timeline ? result.source_frames+' frames → '+result.points+' planned points' : result.points+' points';
+  if(lookahead && !result.lookahead_s) throw new Error('The server did not confirm lookahead. Restart the simulator and reload the path.');
+  const planning=timeline ? (result.lookahead_s ? ' · Lookahead '+result.lookahead_s+' s active' : ' · Lookahead off') : '';
+  message(file.name+' · '+counts+planning+' · '+result.length_mm+' mm · start X'+result.start[0]+' Y'+result.start[1]);
   await poll();
 }
 let previewRequest=0;
 async function refreshTiming() {
   const serial=++previewRequest, revision=currentState?.path_revision;
+  if(!currentState?.timeline) return;
   try {
     const r=await api('timeline-preview',{playback_factor:number('factor')});
     if(serial!==previewRequest || revision!==currentState?.path_revision)return;
     const runs=r.flagged.map(([start,end])=>'M'+projectedPath.slice(start,end+1).join(' L'));
     $('flagged').setAttribute('d',runs.join(' '));
-    $('timing').textContent=`Plan ${r.duration_s.toFixed(2)} s\nRequested ${r.peak_speed.toFixed(2)} / ${r.speed_limit} mm/s\nEstimated accel. ${r.peak_accel.toFixed(1)} / ${r.accel_limit} mm/s²`;
+    const state=currentState;
+    const window=state.lookahead_s ? ' · Lookahead '+state.lookahead_s+' s' : '';
+    $('timing').textContent=`Resampling ${state.resample_tolerance_mm ? state.resample_tolerance_mm+' mm' : 'off'}${window}\n${state.source_frames} frames → ${state.planned_points} points · ${state.orbit_pattern ? "camera-path demand" : r.gcode_moves+" G1 moves"}\nPlan ${r.duration_s.toFixed(2)} s\nRequested ${r.peak_speed.toFixed(2)} / ${r.speed_limit} mm/s\nEstimated accel. ${r.peak_accel.toFixed(1)} / ${r.accel_limit} mm/s²`;
   } catch(err) {
     if(serial===previewRequest && revision===currentState?.path_revision) {
       $('timing').textContent=err.message;
@@ -353,15 +399,24 @@ async function refreshTiming() {
   }
 }
 $('factor').oninput=refreshTiming;
+$('lookahead').onchange=()=>{
+  if($('lookahead').checked && !number('resampling')) $('resampling').value='0.5';
+};
 $('file').onchange=()=>{
   const svg=/\.svg$/i.test($('file').files[0]?.name || '');
   $('first_frame').disabled=svg;
   $('last_frame').disabled=svg;
+  $('resampling').disabled=$('lookahead').disabled=!selectedTimeline();
+  $('timeline_settings').hidden=!selectedTimeline() && !currentState?.timeline;
 };
 async function play(){
   const mode=$('mode').value;
   const state=currentState;
   if(!state?.start)throw new Error('Load a path before playing.');
+  if(state.timeline && (number('resampling')!==state.resample_tolerance_mm ||
+     $('lookahead').checked!==Boolean(state.lookahead_s) ||
+     (state.lookahead_s && number('factor')!==state.plan_factor)))
+    throw new Error('Click Load / Rescale Path to apply the new planning settings.');
   const config=await api('config');
   if(mode==='live'){
     const [x,y]=state.start;
@@ -388,7 +443,7 @@ async function exportGcode(){
 async function poll(){
   if(pollBusy)return;
   pollBusy=true;
-  try{updateView(await api('state?revision='+(currentState?.path_revision ?? '')))}catch(err){message(err.message,true)}finally{pollBusy=false}
+  try{updateView(await api('state?revision='+(currentState?.path_revision ?? '')+'&trace_revision='+(currentState?.trace_revision ?? '')+'&trace_since='+(currentState?.trace_count ?? 0)))}catch(err){message(err.message,true)}finally{pollBusy=false}
 }
 $('load').onclick=async()=>{try{await loadFile()}catch(err){message(err.message,true)}};
 $('export').onclick=async event=>{event.preventDefault();if(!$('export').hasAttribute('href'))return;try{await exportGcode()}catch(err){message(err.message,true)}};

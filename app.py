@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from engine import Engine, CONFIG
 
 ROOT = Path(__file__).resolve().parent
-ENGINE = Engine()
+ENGINE = Engine(os.environ.get("PLOTTER_BRIDGE_MODE", "mac-http"))
 HOST = os.environ.get("PLOTTER_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PLOTTER_PORT", "8765"))
 
@@ -37,7 +37,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/api/state":
-            return self.send_json(ENGINE.state(parse_qs(urlsplit(self.path).query).get("revision", [None])[0]))
+            query = parse_qs(urlsplit(self.path).query)
+            since = query.get("trace_since", ["0"])[0]
+            if not since.isascii() or not since.isdigit() or len(since) > 12:
+                return self.send_json({"error": "Invalid trace offset"}, 400)
+            return self.send_json(ENGINE.state(query.get("revision", [None])[0],
+                                               query.get("trace_revision", [None])[0], int(since)))
         if path == "/api/config":
             config = dict(CONFIG)
             return self.send_json(config)
@@ -89,7 +94,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(ENGINE.preview_timeline(body["playback_factor"]))
             if path == "/api/timeline":
                 result = ENGINE.set_path(body["timeline"], body["box"], timeline=True,
-                                         first_frame=body.get("first_frame", 1), last_frame=body.get("last_frame"))
+                                         first_frame=body.get("first_frame", 1), last_frame=body.get("last_frame"),
+                                         resample_tolerance_mm=body.get("resample_tolerance_mm", 0),
+                                         lookahead=body.get("lookahead", False),
+                                         playback_factor=body.get("playback_factor", 1.))
             elif path == "/api/load":
                 result = ENGINE.set_path(body["points"], body["box"])
             elif path == "/api/connect":
@@ -111,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"Duet Live Path Simulator: http://{HOST}:{PORT}", flush=True)
+    print(f"Drawing Machine Toolpath Simulator ({ENGINE.bridge_mode}): http://{HOST}:{PORT}", flush=True)
     print("Simulation is default. Live mode requires deliberate selection and an idle, homed machine.", flush=True)
     try:
         server.serve_forever()

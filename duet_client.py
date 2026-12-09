@@ -23,6 +23,13 @@ class DuetClient:
         self.password = password
         self.session_key = None
 
+    @property
+    def connected(self):
+        return self.session_key is not None
+
+    def close(self):
+        self.session_key = None
+
     def _request(self, method, path, body=None, timeout=4.0, key=True):
         headers = {"Accept": "application/json"}
         if key and self.session_key is not None:
